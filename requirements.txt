@@ -1,0 +1,10 @@
+fastapi==0.168.2
+httpx==0.29.0
+numpy==2.5.5
+onnxruntime==1.32.0
+pytest==9.2.0
+uvicorn==0.58.0
+websockets==17.4
+python-socks==2.7.1
+socksio==1.0.0
+tzdata==2026.6

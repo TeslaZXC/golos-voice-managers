@@ -1,0 +1,121 @@
+"""Распознавание речи отдельной нейросетью: точный текст для самого робота, журнала и карточки.
+
+Gemini слышит звук сам, но на коротких русских фразах путает слова и числа. Яндекс успевает раньше ответа,
+поэтому робот получает уже его текст. Модели AITUNNEL медленнее: они перепроверяют фразу, пока робот отвечает.
+Деньги идут через тот же учёт и лимиты, что и озвучка.
+"""
+import asyncio
+import io
+import logging
+import math
+import re
+import time
+import wave
+
+import httpx
+import numpy as np
+
+from . import config, services, spend, tunnel
+from .audio import IN_RATE
+from .links import CallError
+
+log = logging.getLogger("stt")
+TIMEOUT = httpx.Timeout(6, connect=3)
+YANDEX = "https://stt.api.cloud.yandex.net/speech/v1/stt:recognize"
+QUICK = httpx.Timeout(2.5, connect=1.5)      # человек ждёт ответа: дольше этого слушать будет сам Gemini
+LONGEST = 24 * IN_RATE * 2      # Яндекс принимает до 30 секунд за раз
+# так модели «расшифровывают» тишину и шум: этого текста в обучающих роликах было слишком много
+GHOST = re.compile(r"субтитр|продолжение следует|спасибо за просмотр|подписывайтесь|dimatorzok|amara\.org|^\W*$", re.I)
+# поддакивание: человек слушает, а не перебивает
+NOD = re.compile(r"^\W*(?:(?:угу|ага|да|так|ну|м+|мгм|э+|хм+|ясно|понятно|понял|поняла|хорошо|ок|окей|конечно)\W*)+$", re.I)
+# на этих словах мысль не заканчивают: человек перевёл дух или подбирает слово
+HANGING = re.compile(r"(?:^|\s)(?:и|а|но|или|либо|что|чтобы|если|когда|потому|поэтому|как|где|который|которая|которые|по|за|в|во|на|с|со|из|от|до|у|к|ко|о|об|для|без|под|над|при|"
+                     r"около|примерно|приблизительно|где-то|порядка|ну|вот|это|то|цена|цену|объем|объём|короче|значит|допустим|например|еще|ещё|не|ни|э+|м+)\W*$", re.I)
+ASKING = re.compile(r"^\W*(?:а\s+)?(?:что|как|где|когда|если|это|то|вот|цена|объем|объём)\W*$", re.I)      # а само по себе такое слово — уже вопрос или ответ
+NUMBER = re.compile(r"(?:\d|(?:^|\s)(?:один|два|три|четыре|пять|шесть|семь|восемь|девять|десять|\w+надцать|\w+дцать|сорок|\w+десят|девяносто|сто|двести|\w+ста|\w+сот))\W*$", re.I)
+
+
+def wav(pcm: bytes) -> bytes:
+    out = io.BytesIO()
+    with wave.open(out, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(IN_RATE)
+        w.writeframes(pcm)
+    return out.getvalue()
+
+
+def fast(model: str) -> bool:
+    """Успевает ли модель распознать фразу раньше, чем робот начнёт думать над ответом."""
+    return bool(model) and bool(config.STT_MODELS[model].get("fast"))
+
+
+def cost(model: str, seconds: float) -> float:
+    m = config.STT_MODELS[model]
+    return math.ceil(max(seconds, 0.1) / m["unit"][0]) * m["unit"][1] if "unit" in m else m["price"] * seconds / 60
+
+
+def unfinished(text: str) -> float:
+    """Сколько секунд тишины подождать, прежде чем отвечать: «по пятнадцать рублей за» ещё не вся фраза."""
+    if HANGING.search(text) and not ASKING.match(text):
+        return 0.95
+    return 0.6 if NUMBER.search(text) and len(text.split()) > 1 else 0
+
+
+def vocabulary(m: dict) -> str:
+    """Слова этой кампании: с подсказкой модель реже путает названия и термины."""
+    words = [m["item_name"], *(w for c in m["columns"] + m["fields"] for w in (c["name"], *c["options"]))]
+    return (f"Телефонный разговор, звонит {m['company']}. Речь идёт о: " + ", ".join(dict.fromkeys(words)))[:500] + "."
+
+
+def halves(pcm: bytes) -> list:
+    """Слишком длинную речь делим в самом тихом месте, чтобы не разрезать слово."""
+    out = []
+    while len(pcm) > LONGEST:
+        step = IN_RATE // 10
+        a = np.abs(np.frombuffer(pcm[LONGEST // 2:LONGEST], "<i2").astype(np.int32))
+        at = int(np.argmin(a[:len(a) // step * step].reshape(-1, step).mean(1))) * step + step // 2
+        cut = LONGEST // 2 + at * 2
+        out.append(pcm[:cut])
+        pcm = pcm[cut:]
+    return [*out, pcm]
+
+
+async def hear(http: httpx.AsyncClient, model: str, pcm: bytes, call_id="", words="") -> str:
+    """Текст фразы. Пустая строка — речи нет. Повторов нет: повтор стоит денег."""
+    if services.owner(model) == "yandex":
+        return " ".join(filter(None, await asyncio.gather(*(one(http, model, x, call_id, words) for x in halves(pcm)))))
+    return await one(http, model, pcm, call_id, words)
+
+
+async def one(http, model, pcm, call_id, words) -> str:
+    where, seconds = services.owner(model), len(pcm) / 2 / IN_RATE
+    name = services.NAMES[where]
+    if not config.key_for(where):
+        raise CallError(f"Нет ключа {name}.")
+    rid, asked = spend.reserve("hear", {"model": model, "id": "", "provider": where}, "", call_id, cost(model, seconds)), time.monotonic()
+    try:
+        if where == "yandex":
+            r = await http.post(config.env("YANDEX_STT_URL", YANDEX), headers={"Authorization": "Api-Key " + config.key_for(where)}, content=pcm, timeout=QUICK,
+                                params={"lang": "ru-RU", "topic": "general", "format": "lpcm", "sampleRateHertz": IN_RATE})
+        else:
+            form = {"model": model, "language": "ru"} | ({"prompt": words} if words and config.STT_MODELS[model].get("prompt") else {})
+            r = await http.post(tunnel.base() + "/audio/transcriptions", headers=tunnel.auth(), data=form,
+                                files={"file": ("phrase.wav", wav(pcm), "audio/wav")}, timeout=TIMEOUT)
+    except (httpx.ConnectError, httpx.ConnectTimeout):
+        spend.cancel(rid)
+        raise CallError(f"Нет связи с {name}.") from None
+    except httpx.HTTPError:
+        raise CallError(f"{name} не успел распознать фразу.") from None
+    if r.status_code != 200:
+        spend.cancel(rid)
+        log.warning("распознавание %s: %s %s", model, r.status_code, r.text[:200])
+        raise CallError("Яндекс не пустил ключ: сервисному аккаунту нужна роль ai.speechkit-stt.user." if where == "yandex" and r.status_code == 403 else services.error(where, r.status_code))
+    try:
+        data = r.json()
+        text, usage = str(data.get("result" if where == "yandex" else "text") or "").strip(), data.get("usage") or {}
+        spend.settle(rid, usage.get("cost_rub"), usage.get("balance"))
+    except (ValueError, AttributeError):
+        raise CallError(f"{name} прислал непонятный ответ.") from None
+    spend.set_wait(model, time.monotonic() - asked)
+    return "" if GHOST.search(text) else text

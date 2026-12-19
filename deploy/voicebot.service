@@ -1,0 +1,20 @@
+[Unit]
+Description=Голосовые менеджеры
+After=network-online.target
+
+[Service]
+User=voicebot
+WorkingDirectory=/opt/voicebot/app
+Environment=APP_DATA=/opt/voicebot/data APP_ENV_FILE=/opt/voicebot/.env PYTHONUTF8=1 PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/voicebot/venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 18300 --log-level warning --no-proxy-headers --ws-per-message-deflate false
+Restart=on-failure
+RestartSec=3
+MemoryMax=350M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/voicebot/data
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,9 @@
+* text=auto
+*.sh text eol=lf
+*.bat text eol=crlf
+*.pdf binary
+*.zip binary
+*.mp3 binary
+*.wav binary
+*.webp binary
+*.onnx binary
