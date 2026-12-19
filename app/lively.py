@@ -5,6 +5,7 @@
 Фраза ожидания: если чужая система думает дольше секунды, человек слышит, что его не бросили.
 """
 import random
+import re
 from functools import lru_cache
 
 import numpy as np
@@ -15,6 +16,8 @@ from .audio import OUT_RATE, scaled
 ROOMS = {"": "Тишина", "room": "Комната", "office": "Офис"}
 LOOP = 12          # секунд в кольце, дальше фон повторяется без шва
 QUIET = 0.6        # «угу» тише обычной речи
+ANSWER = 0.85      # а отклик перед ответом почти такой же громкий
+QUESTION = re.compile(r"\?|^\W*(?:(?:а|ну|да|и|так)\s+)*(?:кто|что|чего|как\w*|поч[её]м|сколько|где|куда|откуда|когда|зачем|почему|чей|можно|можете|вы)\b|\sли\b", re.I)
 
 
 def phrases(m: dict) -> list:
@@ -31,11 +34,13 @@ def recorded(m: dict, voice: dict, text: str) -> bytes:
     return greeting.trim(scaled(pcm, speech.gain_for(pcm)))
 
 
-def nod(m: dict, voice: dict, last: str) -> tuple:
-    """Случайное «угу», но не то же самое, что в прошлый раз: (текст, звук)."""
-    ready = [(t, pcm) for t in config.NODS if t != last and (pcm := recorded(m, voice, t))]
+def nod(m: dict, voice: dict, last: str, heard="") -> tuple:
+    """Случайное «угу», но не то же самое, что в прошлый раз: (текст, звук). heard — слова, на которые отзываемся перед ответом."""
+    asked = heard and QUESTION.search(heard)
+    fit = [t for t in config.NODS if t == "Так."] if asked else config.NODS      # «угу» в ответ на вопрос звучит странно
+    ready = [(t, pcm) for t in fit if (asked or t != last) and (pcm := recorded(m, voice, t))]
     text, pcm = random.choice(ready) if ready else ("", b"")
-    return text, scaled(pcm, QUIET) if pcm else b""
+    return text, scaled(pcm, ANSWER if heard else QUIET) if pcm else b""
 
 
 @lru_cache(maxsize=8)

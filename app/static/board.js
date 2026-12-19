@@ -147,8 +147,8 @@ async function details(full, body) {
   const c = full, result = el("div");
   $("#sheet-title").textContent = `${full.contact || "Пробный звонок"}, ${when(full.started)}`;
   if (c.has_audio) body.append(el("audio", { controls: true, preload: "none", src: "audio/call/" + c.id }));
-  const slow = p90(c.metrics.latency_ms || []), cost = (c.metrics.spent_rub || 0) + (c.metrics.gemini_rub || 0);
-  body.append(el("p", { className: "hint", textContent: [c.metrics.sim && "Имитация: этого звонка не было", c.reason, slow && "90% ответов быстрее " + sec(slow), cost && `Стоимость ${cost.toLocaleString("ru", { maximumFractionDigits: 2 })} ₽`].filter(Boolean).join(". ") }));
+  const slow = p90(c.metrics.latency_ms || []), full90 = p90(c.metrics.reply_ms || []), cost = (c.metrics.spent_rub || 0) + (c.metrics.gemini_rub || 0);
+  body.append(el("p", { className: "hint", textContent: [c.metrics.sim && "Имитация: этого звонка не было", c.reason, slow && (full90 ? `В 90% случаев робот отзывался быстрее ${sec(slow)}, отвечал по делу быстрее ${sec(full90)}` : "90% ответов быстрее " + sec(slow)), cost && `Стоимость ${cost.toLocaleString("ru", { maximumFractionDigits: 2 })} ₽`].filter(Boolean).join(". ") }));
   body.append(result, el("h3", { textContent: "Расшифровка" }),
     el("ol", { className: "lines counted" }, full.transcript.map((l) => lineNode(l, full.config.robot_name))));
   if (full.api_log.length) {
@@ -194,10 +194,10 @@ export async function journal(openId) {
   if (!total.length) return box.replaceChildren(empty("Разговоров ещё не было"));
   const list = calls.filter((c) => fits(f, c.started, c.metrics.sim) && (!f.stage || (c.stage || "-") === f.stage) && (!f.voice || c.voice === f.voice));
   hunt.shown(list.length, total.length);
-  const real = list.filter((c) => !c.metrics.sim), all = (k) => real.flatMap((c) => c.metrics[k] || []), waits = all("latency_ms"), stops = all("barge_ms");
+  const real = list.filter((c) => !c.metrics.sim), all = (k) => real.flatMap((c) => c.metrics[k] || []), waits = all("latency_ms"), replies = all("reply_ms"), stops = all("barge_ms");
   const half = (a) => a.length ? sec([...a].sort((x, y) => x - y)[Math.floor(a.length / 2)]) : "—";
   $("#speed").hidden = !waits.length;
-  $("#speed").replaceChildren(...[["Ответов робота", waits.length.toLocaleString("ru")], ["Половина ответов быстрее", half(waits)], ["90% ответов быстрее", waits.length ? sec(p90(waits)) : "—"], ["Замолкает при перебивании за", half(stops)]]
+  $("#speed").replaceChildren(...[["Ответов робота", waits.length.toLocaleString("ru")], ["Робот отзывается через", half(waits)], ["90% откликов быстрее", waits.length ? sec(p90(waits)) : "—"], replies.length && ["Отвечает по делу через", half(replies)], ["Замолкает при перебивании за", half(stops)]].filter(Boolean)
     .map(([t, v]) => el("div", {}, el("dt", { textContent: t }), el("dd", { textContent: v }))));
   box.replaceChildren(...(list.length ? byDay(list, (c) => c.started, talkRow) : [empty("По этим условиям ничего не нашлось")]));
   if (openId) openCall(openId);

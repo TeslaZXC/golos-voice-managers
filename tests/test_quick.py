@@ -118,6 +118,54 @@ def test_answer_after_echo_is_heard():
     assert fakes.GEMINI["texts"] == [ECHO, "пятнадцать тонн"] and said() == ["пятнадцать тонн"]
 
 
+@pytest.mark.parametrize("slow,nods,want", [(1.2, True, 1), (1.2, False, 0), (0, True, 0)])
+def test_quick_word_before_a_slow_answer(monkeypatch, slow, nods, want):
+    from tests.test_lively import record
+    monkeypatch.setattr(config, "NODS", ["Ага."])
+    record("Ага.")
+    put(nods=nods)
+    fakes.GEMINI["slow"] = slow
+    fakes.YANDEX["text"] = "пшеница есть"
+    events, _ = run([(2.5, 3.2)], timeout=8)
+    words = [e for e in events if e["type"] == "nod" and e["reply"]]
+    m = last_call()["metrics"]
+    assert len(words) == want and said() == ["пшеница есть"] and len(said("bot")) == 2 and not m.get("nods")      # сам ответ на месте
+    if want:
+        assert 450 <= m["ack_ms"][0] <= 750 < m["server_ms"][0], m
+
+
+def test_rustle_only_delays_the_quick_word(monkeypatch):
+    from tests.test_lively import record
+    monkeypatch.setattr(config, "NODS", ["Ага."])
+    record("Ага.")
+    fakes.GEMINI["slow"] = 2
+    fakes.YANDEX["text"] = "пшеница есть"
+    run([(2.5, 3.2), (3.96, 4.04)], timeout=8)
+    m = last_call()["metrics"]
+    assert len(m["ack_ms"]) == 1 and m["ack_ms"][0] <= 1100 and said() == ["пшеница есть"], m
+
+
+def test_no_quick_word_while_client_goes_on(monkeypatch):
+    from tests.test_lively import record
+    monkeypatch.setattr(config, "NODS", ["Ага."])
+    record("Ага.")
+    fakes.GEMINI["slow"] = 1.5
+    fakes.YANDEX["text"] = by_turn("есть пшеница", "и ячмень фуражный")
+    events, _ = run([(2.5, 3.3), (3.85, 4.7)], timeout=9)
+    assert len([e for e in events if e["type"] == "nod"]) == 1 and said() == ["есть пшеница и ячмень фуражный"]
+
+
+def test_question_gets_a_fitting_word(monkeypatch):
+    from app import lively
+    from tests.test_lively import record
+    monkeypatch.setattr(config, "NODS", ["Угу.", "Так."])
+    record("Угу.", "Так.")
+    m, v = store.get_manager(), config.voice("gemini:Charon")
+    for q in ("а почём берёте", "сколько платите", "вы откуда", "есть ли самовывоз"):
+        assert {lively.nod(m, v, "Так.", q)[0] for _ in range(8)} == {"Так."}, q
+    assert {lively.nod(m, v, "", "есть пшеница")[0] for _ in range(40)} == {"Угу.", "Так."}
+
+
 def test_stalled_link_is_not_silence(monkeypatch):
     from tests.test_lively import record
     monkeypatch.setattr(config, "STALL", "Так, секундочку.")

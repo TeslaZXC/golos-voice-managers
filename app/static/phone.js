@@ -26,8 +26,9 @@ function live() {
   requestAnimationFrame(live);
 }
 function meters() {
-  const { latency_ms: a, barge_ms: b } = seen;
+  const { latency_ms: a, reply_ms: r, barge_ms: b } = seen;
   $("#m-last").textContent = a.length ? sec(a.at(-1)) : "—";
+  $("#m-reply").textContent = r.length ? sec(r.at(-1)) : "—";
   $("#m-p90").textContent = a.length ? sec(p90(a)) : "—";
   $("#m-barge").textContent = b.length ? sec(b.at(-1)) : "—";
 }
@@ -56,7 +57,7 @@ function stopRing(t) {
 }
 function reset() {
   stopSample();
-  seen = { latency_ms: [], barge_ms: [] };
+  seen = { latency_ms: [], reply_ms: [], barge_ms: [] };
   meters();
   $("#lines").replaceChildren();
   $("#script").hidden = $("#after").hidden = $("#voice-note").hidden = true;
@@ -115,7 +116,7 @@ function onTalk(m) {
   if (m.type === "spent") $("#m-rub").textContent = rub(m.rub);
   if (m.type === "voice" || m.type === "note") { $("#voice-note").hidden = false; $("#voice-note").textContent = m.text; if (m.type === "voice") heard("gemini"); }
   if (m.type === "echo") { $("#voice-note").hidden = false; $("#voice-note").textContent = m.text; $("#headset").checked = false; localStorage.headset = "0"; }
-  if (m.type === "metric") { seen[m.name].push(m.value); meters(); }
+  if (m.type === "metric") { seen[m.name]?.push(m.value); meters(); }
   if (m.type === "mic") state(m.ok ? "" : "Микрофон перестал передавать звук. Проверьте, не занят ли он другой программой", !m.ok);
   if (m.type === "slow") state("Связь с Gemini пропадает, ответ задержится", true);
   if (m.type === "link_ok") state("");

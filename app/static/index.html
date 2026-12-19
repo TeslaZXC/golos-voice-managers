@@ -124,7 +124,7 @@
         </div>
         <div class="two">
           <label>Фон, когда все молчат<select name="room"><option value="room">Комната</option><option value="office">Офис</option><option value="">Тишина</option></select></label>
-          <label class="check"><input name="nods" type="checkbox"> Говорить «угу», пока клиент долго рассказывает</label>
+          <label class="check"><input name="nods" type="checkbox"> Говорить «угу» и «так», пока клиент рассказывает и пока готовится ответ</label>
         </div>
         <label class="half">Кто распознаёт речь<select name="ear"></select></label>
         <p class="hint">«Автоматически» берёт лучшее из подключённых. Яндекс распознаёт фразу раньше, чем робот начнёт отвечать, поэтому числа он слышит верно. После разговора запись прослушивается ещё раз, и расшифровка поправляется.</p>
@@ -212,8 +212,9 @@
         <div class="panel glass" id="script" hidden><h2>Расшифровка</h2><ol id="lines" class="lines"></ol></div>
         <div id="after" class="panel glass" hidden><h2>Что робот записал</h2><div id="outcome"></div></div>
         <dl class="dots tiles meters" id="meters" hidden>
-          <div><dt>Последний ответ через</dt><dd id="m-last">—</dd></div>
-          <div><dt>90% ответов быстрее</dt><dd id="m-p90">—</dd></div>
+          <div><dt>Робот отозвался через</dt><dd id="m-last">—</dd></div>
+          <div><dt>Ответил по делу через</dt><dd id="m-reply">—</dd></div>
+          <div><dt>90% откликов быстрее</dt><dd id="m-p90">—</dd></div>
           <div><dt>Замолкает при перебивании за</dt><dd id="m-barge">—</dd></div>
           <div><dt>Стоимость звонка</dt><dd id="m-rub">—</dd></div>
         </dl>
@@ -229,7 +230,7 @@
             <div class="fine">
               <div><label>Кто распознаёт речь<select id="ear"></select></label><p id="ear-note" class="hint" role="status"></p></div>
               <div><label>Фон, когда все молчат<select id="room"><option value="room">Комната</option><option value="office">Офис</option><option value="">Тишина</option></select></label><p id="room-note" class="hint" role="status"></p></div>
-              <label class="check"><input id="nods" type="checkbox"> Робот говорит «угу», пока я долго рассказываю</label>
+              <label class="check"><input id="nods" type="checkbox"> Робот говорит «угу» и «так», пока я рассказываю и пока готовится ответ</label>
               <label class="check"><input id="headset" type="checkbox"> Я в наушниках: так перебивать робота легче</label>
             </div>
           </details>

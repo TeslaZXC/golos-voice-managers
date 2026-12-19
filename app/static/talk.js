@@ -38,11 +38,19 @@ export class Talk {
   }
 
   // «угу», пока человек рассказывает: мимо очереди ответа, чтобы не сбить ни замеры, ни перебивание
-  nod(text) {
+  // reply — робот отозвался перед ответом: ответ начнётся сразу после этого слова
+  nod(text, reply) {
     const raw = Uint8Array.from(atob(text), (c) => c.charCodeAt(0)), n = new AudioBufferSourceNode(this.out, { buffer: this.sound(raw.buffer) });
     n.connect(this.out.destination);
-    n.start();
+    if (!reply) return n.start();
+    const t = this.out.currentTime, at = Math.max(t, this.next, this.fading || 0);
+    n.start(at);
+    this.after = at + n.buffer.duration;
+    if (this.waiting && this.lastLoud) this.metric("latency_ms", this.since(at - t));
   }
+
+  // сколько прошло от последнего слова человека до звука, который начнётся через sec
+  since(sec) { return performance.now() - this.lastLoud + (sec + (this.out.outputLatency || 0)) * 1000; }
 
   dial(query) {
     this.query = query;
@@ -108,7 +116,7 @@ export class Talk {
       this.metric("barge_ms", heard + this.soften() * 1000);
       this.waiting = true;
     }
-    if (m.type === "nod") return this.nod(m.pcm);
+    if (m.type === "nod") return this.nod(m.pcm, m.reply);
     if (m.type === "echo") this.mic.getAudioTracks()[0].applyConstraints({ echoCancellation: true, noiseSuppression: true, autoGainControl: true }).catch(() => {});      // наушников на самом деле нет
     this.on(m);
   }
@@ -130,7 +138,7 @@ export class Talk {
       if (!this.loud++) this.loudFrom = now - 40;
       this.lastLoud = now;
     } else if (now - (this.lastLoud || 0) > 120) this.loud = 0;
-    if (loud && !this.playing) this.waiting = true;
+    if (loud && !this.playing && this.out.currentTime > (this.after || 0)) { this.waiting = true; this.after = 0; }
   }
 
   sound(buf) {
@@ -141,11 +149,13 @@ export class Talk {
 
   play(buf) {
     const audio = this.sound(buf), t = this.out.currentTime, fresh = !this.playing;
-    const at = Math.max(this.next, this.fading || 0, t + 0.03);
-    if (fresh && this.waiting && this.lastLoud) {
+    const at = Math.max(this.next, this.fading || 0, this.after || 0, t + 0.03);
+    if (fresh && this.waiting && this.lastLoud) {      // reply_ms — ответ по делу, latency_ms — первый звук робота, если раньше не было короткого отклика
       this.waiting = false;
-      this.metric("latency_ms", performance.now() - this.lastLoud + (at - t + (this.out.outputLatency || 0)) * 1000);
+      if (!this.after) this.metric("latency_ms", this.since(at - t));
+      this.metric("reply_ms", this.since(at - t));
     }
+    this.after = 0;
     const node = new AudioBufferSourceNode(this.out, { buffer: audio });
     node.connect(this.mouth);
     node.onended = () => { this.nodes = this.nodes.filter((n) => n !== node); };

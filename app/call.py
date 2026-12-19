@@ -22,7 +22,7 @@ import httpx
 import websockets
 
 from . import actions, catalog, config, gem, greeting, links, lively, services, speech, spend, store, stt
-from .audio import IN_RATE, Gain, Recorder, Vad, rms
+from .audio import IN_RATE, OUT_RATE, Gain, Recorder, Vad, rms
 from .links import CallError
 from .numbers_ru import numbers
 
@@ -45,6 +45,7 @@ SENTENCE = re.compile(r"^(.*?[.!?…]+[»\")]*)\s+", re.S)
 CUT = "[Тебя перебили, твоя прошлая фраза прозвучала не до конца.]"
 BLUR = "[Собеседник что-то сказал, но слов не разобрать. Коротко переспроси.]"
 NOISE = "[Это был посторонний шум, собеседник ничего не сказал. Продолжай.]"
+HELLO = re.compile(r"^\W*(?:алл?[её]|вы слышите|меня слышно|слышно меня)\b", re.I)      # на это отвечают словами, а не «угу»
 ECHO = "[Это было эхо твоего же голоса, собеседник ничего не сказал, а твоя фраза оборвалась. Коротко повтори последний вопрос.]"
 
 
@@ -137,6 +138,7 @@ class Call:
     LAST_WORDS = 1.0   # короткое «да» в конце вопроса — уже ответ, а посреди фразы — поддакивание
     LONG, BREATH, NOD_EVERY = 5 * IN_RATE, IN_RATE * 4 // 25, 9 * IN_RATE   # «угу»: рассказ длиннее 5 с, вдох 160 мс, не чаще раза в 9 с
     SLOWEST = 650   # до стольких миллисекунд растёт пауза перед ответом, если человек говорит с остановками
+    RESPOND = 0.5   # столько после конца фразы ждём ответа, прежде чем отозваться коротким «угу»: человек слышит, что его поняли
     QUIET_LINK = 3.0   # столько Gemini не отвечает на фразу — просим секундочку
     PATIENCE = 1.0   # дольше этого чужая система молчит — робот просит секунду
     ANSWER_PHONE = 30   # столько первых секунд слушаем, не автоответчик ли это
@@ -183,6 +185,7 @@ class Call:
         self.held, self.held_ended = None, False
         self.open = self.noticed = self.noise = False
         self.reached = None   # когда Gemini точно получил конец фразы
+        self.aside_end, self.sent_at = 0, None      # когда доиграет «угу»; когда фраза ушла в Gemini, для замеров
         self.echoes, self.echo_level = 0, 0.0      # сколько раз робот услышал сам себя и как громко
         self.born, self.trace = time.monotonic(), [] if config.env("APP_TRACE") else None
         self.buf, self.said = "", ""
@@ -197,6 +200,8 @@ class Call:
             await self.client.send_text(json.dumps({"type": type_, **data}, ensure_ascii=False))
 
     async def play(self, pcm: bytes):
+        if not self.voiced and self.aside_end > self.rec.pos:      # браузер начнёт ответ после «угу», запись тоже
+            self.rec.bot_end = max(self.rec.bot_end, self.aside_end)
         self.rec.add_bot(pcm)
         async with self.lock:
             await self.client.send_bytes(pcm)
@@ -407,6 +412,9 @@ class Call:
                     else:
                         self.spares[-1].append(base64.b64decode(data))
             if text:
+                if self.sent_at:      # сколько думал сам Gemini
+                    self.metrics.setdefault("think_ms", []).append(round((time.monotonic() - self.sent_at) * 1000))
+                    self.sent_at = None
                 self.pre += text
                 if self.voiced:
                     await self.show_pre()
@@ -548,12 +556,12 @@ class Call:
         await self.spent()
 
     async def warm(self):
-        """Готовит озвучку: знакомится с сервером заранее, а медленному голосу записывает короткие слова-отклики."""
+        """Готовит озвучку: знакомится с сервером заранее и записывает короткие слова, с которых часто начинается ответ."""
         try:
             await self.pipe().get(services.base(self.voice["provider"]))
         except httpx.HTTPError:
             pass
-        for text in [*(config.ACKS[self.voice["gender"]] if self.slow else []), *lively.phrases(self.m)]:
+        for text in [*config.ACKS[self.voice["gender"]], *lively.phrases(self.m)]:
             if not speech.path(self.voice, text).is_file():
                 try:
                     async for _ in speech.speak(self.pipe(), self.voice, text, "greeting"):
@@ -694,15 +702,31 @@ class Call:
             if self.held_ended:
                 await self.phrase_stop()
 
-    async def nod(self):
-        """«Угу» на вдохе у клиента: не перебивает и очередь говорить не забирает."""
+    async def nod(self, heard=""):
+        """«Угу» на вдохе у клиента: не перебивает и очередь говорить не забирает. heard — отклик на эти слова перед ответом."""
         self.nodded = self.rec.pos
-        text, pcm = lively.nod(self.m, self.voice, self.nod_text)
+        text, pcm = lively.nod(self.m, self.voice, self.nod_text, heard)
         if pcm:
             self.nod_text = text
-            self.metrics["nods"] = self.metrics.get("nods", 0) + 1
             self.rec.add_aside(pcm)
-            await self.event("nod", pcm=base64.b64encode(pcm).decode())
+            if heard:
+                self.aside_end = self.rec.pos + len(pcm) // 2 * IN_RATE // OUT_RATE
+                self.metrics.setdefault("ack_ms", []).append(round((time.monotonic() - self.phrase_end) * 1000))
+            else:
+                self.metrics["nods"] = self.metrics.get("nods", 0) + 1
+            await self.event("nod", pcm=base64.b64encode(pcm).decode(), reply=bool(heard))
+
+    async def respond(self, turn):
+        """Ответ ещё не готов, а человек уже договорил: коротко отзываемся, чтобы он не слушал тишину."""
+        end = self.phrase_end
+        await asyncio.sleep(max(0, end + self.RESPOND - time.monotonic()))
+        while self.vad.burst and self.phrase_end == end and not (self.open or self.pre or self.voiced) and time.monotonic() - end < 2 * self.RESPOND:
+            await asyncio.sleep(0.04)      # шорох или начало новой фразы: через мгновение станет ясно
+        if turn is self.turn and self.phrase_end == end and not (self.voiced or self.pre or self.open or self.vad.burst or self.rec.bot_playing or self.machine or self.closing_since):
+            try:
+                await self.nod(turn.whole)
+            except Exception:      # трубку уже положили
+                pass
 
     def pace(self, again):
         """Человек говорит с остановками — ждём дольше. Заговорил ровно — снова отвечаем быстро."""
@@ -888,6 +912,9 @@ class Call:
         self.news, self.missed, self.voiced, self.heard = "", False, False, False
         self.drop = self.inflight      # остаток перебитого ответа выбрасываем, пока Gemini его не закроет
         await self.send({"realtimeInput": {"text": " ".join(filter(None, [*notes, words]))}})
+        if self.m.get("nods") and turn.text and not HELLO.match(turn.text):
+            self.later(self.respond(turn))
+        self.sent_at = time.monotonic()
 
     async def tell_by_sound(self, turn):
         """Распознавание подвело: эту фразу слушает сам Gemini. Два раза подряд — дальше слушает только он."""
@@ -972,9 +999,9 @@ class Call:
                 await self.listen(pcm)
             elif msg.get("text"):
                 data = json.loads(msg["text"])
-                if data.get("type") == "metric" and data.get("name") in ("latency_ms", "barge_ms"):
+                if data.get("type") == "metric" and data.get("name") in ("latency_ms", "barge_ms", "reply_ms"):
                     if isinstance(v := data.get("value"), (int, float)) and 0 <= v < 60000:
-                        self.metrics[data["name"]].append(round(v))
+                        self.metrics.setdefault(data["name"], []).append(round(v))
                 elif data.get("type") == "voice" and data.get("id") in config.VOICE_BY_ID:
                     self.want = data["id"]
                     voice = config.voice(self.want)
