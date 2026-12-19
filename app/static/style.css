@@ -31,7 +31,7 @@
 html{-webkit-text-size-adjust:100%;scrollbar-color:var(--line) transparent}
 .sheet-in,.board,.scroll{scrollbar-width:thin;scrollbar-color:var(--line) transparent}
 body{margin:0;min-height:100vh;background:var(--solid);color:var(--ink);font:15px/1.5 var(--text)}
-.scene{position:fixed;inset:0;z-index:-1;background:var(--scene) center/cover no-repeat}
+.scene{position:fixed;inset:0 0 auto;height:100vh;height:100lvh;z-index:-1;background:var(--scene) center/cover no-repeat}
 button,input,textarea,select{font:inherit;color:inherit}
 button{cursor:pointer}
 :focus-visible{outline:2px solid var(--green-ink);outline-offset:2px}
@@ -48,18 +48,18 @@ svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.6;stroke
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 
 /* ---------- каркас ---------- */
-.side{position:fixed;z-index:5;left:16px;top:16px;bottom:16px;width:232px;padding:20px 16px}
-.brand{display:block;padding:0 8px;font:600 18px/24px var(--head);letter-spacing:-.02em;white-space:nowrap;text-decoration:none}
+.side{position:fixed;z-index:5;left:16px;top:16px;bottom:16px;width:240px;padding:20px 16px}
+.brand{display:block;padding:0 8px;font:600 17px/24px var(--head);letter-spacing:-.02em;white-space:nowrap;text-decoration:none}
 .camp{display:grid;gap:4px;margin-top:20px;padding:0 0 0 0;font-size:13px}
 .camp label{padding:0 8px;color:var(--muted);font-size:13px;line-height:16px}
 .camp span{display:flex;gap:16px;padding:0 8px}
-.dock{position:fixed;z-index:6;left:28px;top:204px;width:208px;display:grid;gap:2px}
+.dock{position:fixed;z-index:6;left:32px;top:204px;width:208px;display:grid;gap:2px}
 .dock i{height:1px;margin:10px 8px;background:var(--hair)}
 .dock a{display:flex;align-items:center;gap:12px;height:40px;padding:0 12px;border-radius:14px;color:var(--dim);font-size:15px;text-decoration:none;transition:background-color .16s var(--ease),color .16s var(--ease)}
 .dock a:hover{background:var(--well);color:var(--ink)}
 .dock small{display:none}
 .dock a[aria-current]{background:var(--green);color:var(--on-green);font-weight:600;box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 6px 16px -8px rgba(15,70,45,.8)}
-.page{margin-left:264px;padding:0 32px 64px 16px}
+.page{margin-left:272px;padding:0 32px 64px 16px}
 main{max-width:1440px;margin:0 auto;padding-top:28px}
 main>section{display:grid;grid-template-columns:minmax(0,1fr);gap:20px}
 .notice{max-width:1440px;margin:16px auto 0;padding:12px 20px;border-radius:16px;background:var(--amber);color:var(--on-amber);font-size:14px}
@@ -138,7 +138,7 @@ pre{margin:8px 0 0;padding:12px 16px;max-height:240px;overflow:auto;border-radiu
 .seg button:hover:not(:disabled){color:var(--ink);background:var(--well)}
 .seg .on,.seg .on:hover:not(:disabled){background:var(--solid);color:var(--ink);font-weight:600;box-shadow:inset 0 1px 0 var(--rim),0 2px 8px -2px rgba(19,33,27,.4)}
 .seg button:disabled{cursor:default;opacity:.6}
-.seg.big{flex-wrap:wrap;border-radius:26px}.seg.big button{height:42px;padding:0 24px;font-size:16px}
+.seg.big{flex-wrap:wrap;border-radius:26px}.seg.big button{height:42px;padding:0 17px;font-size:15px}
 .seg b{margin-left:6px;font-weight:400;font-variant-numeric:tabular-nums;color:var(--muted)}
 .file{position:relative;cursor:pointer}.file input{position:absolute;inset:0;height:100%;opacity:0;cursor:pointer}
 .file:focus-within{outline:2px solid var(--green-ink);outline-offset:2px}
@@ -167,7 +167,7 @@ td b,td>.link{font-size:14px;font-weight:600;line-height:20px;padding:0}.acts>.l
 /* ---------- обзвон ---------- */
 .hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:24px 48px;align-items:center;padding:32px}
 .hero h1{padding:0}.hero .lead{min-height:24px;margin:8px 0 20px;padding:0}
-#counts{grid-template-columns:repeat(6,1fr)}#counts>div{grid-column:span 2}#counts>div:nth-child(-n+2){grid-column:span 3}
+#counts,#meters{grid-template-columns:repeat(6,1fr)}#counts>div,#meters>div{grid-column:span 2}#counts>div:nth-child(-n+2),#meters>div:nth-child(-n+2){grid-column:span 3}
 .pick{display:flex;align-items:center;gap:12px;margin-top:12px;font-size:14px;color:var(--dim)}.pick .seg button{min-width:40px;padding:0 12px;font-variant-numeric:tabular-nums}
 #live-calls{display:grid;grid-template-columns:repeat(auto-fill,minmax(232px,1fr));gap:10px}
 .call{display:grid;grid-template-columns:12px minmax(0,1fr) auto;grid-template-rows:auto auto 1fr auto;gap:0 10px;min-height:148px;padding:14px 16px 12px;border-radius:18px;background:var(--pick);font-size:14px;line-height:20px}
@@ -300,8 +300,8 @@ fieldset input:not([type=checkbox]),fieldset select{background:var(--well-hover)
 #rules .line{grid-template-columns:1.2fr 1.2fr 1fr 1.4fr}
 .line .check{height:40px}
 .tools{display:flex;gap:20px;color:var(--dim)}
-.stick{position:sticky;bottom:16px;z-index:2;padding:10px 10px 10px 10px;border-radius:999px;justify-self:start;padding-right:24px}
-.stick #saved:empty{display:none}
+.stick{position:sticky;bottom:16px;z-index:2;padding:10px 10px 10px 24px;border-radius:999px;justify-self:end;flex-direction:row-reverse}
+.stick:has(#saved:empty){padding-left:10px}.stick #saved:empty{display:none}
 #catalogs{display:grid;gap:12px}#catalogs .find{display:flex;gap:12px;align-items:end}#catalogs .find label{flex:1 1 280px;max-width:400px}#catalogs .find .small{height:40px}
 #catalogs .found{margin:0;padding:12px 18px;border-radius:14px;background:var(--pick);list-style:none;font-size:14px}
 
@@ -314,7 +314,7 @@ fieldset input:not([type=checkbox]),fieldset select{background:var(--well-hover)
 /* вокруг лица лучи: зелёные, когда говорит робот, янтарные, когда говорите вы */
 .orb{position:relative;display:grid;place-items:center;width:320px;height:320px;max-width:100%;margin:16px 0 20px}
 .orb canvas{position:absolute;inset:0;width:100%;height:100%}
-.orb i{position:absolute;inset:88px;border-radius:50%;border:2px solid var(--green);opacity:0}
+.orb i{position:absolute;inset:27.5%;border-radius:50%;border:2px solid var(--green);opacity:0}
 .face{display:grid;place-items:center;width:136px;height:136px;border-radius:50%;background:linear-gradient(150deg,#2f9a68,#14573a);color:#fff;font:600 60px/1 var(--head);box-shadow:inset 0 2px 1px rgba(255,255,255,.5),inset 0 -6px 14px rgba(0,0,0,.2),0 16px 32px -16px rgba(15,70,45,.9);transition:filter .24s var(--ease),opacity .24s var(--ease)}
 .face svg{width:56px;height:56px;stroke-width:1.4}
 .who{margin:0;min-height:40px;font:600 30px/40px var(--head);letter-spacing:-.02em;overflow-wrap:anywhere}
@@ -377,7 +377,7 @@ summary{cursor:pointer}
 .filters input{width:auto;flex:0 1 280px;border-radius:999px}
 #list{display:grid;gap:20px}.tier{margin:12px 0 -8px;font-size:26px;line-height:32px}.tier small{font-size:15px;color:var(--ink)}
 .best{display:inline-block;margin-left:8px;padding:0 10px;border-radius:999px;background:var(--green);color:var(--on-green);font:600 12px/22px var(--text);letter-spacing:0;vertical-align:middle}
-.rows{display:grid;grid-template-columns:repeat(auto-fill,minmax(440px,1fr));gap:8px}
+.rows{display:grid;grid-template-columns:repeat(auto-fill,minmax(440px,1fr));gap:8px}.all{margin-top:12px}
 .row{display:grid;grid-template-columns:96px minmax(0,1fr) auto;gap:12px;align-items:center;min-height:60px;padding:8px 12px;border-radius:18px;background:var(--well)}
 .row.sel{background:var(--pick);box-shadow:inset 0 0 0 2px var(--green-ink)}
 .row p{margin:0;line-height:20px}.row b{font-weight:600}.row span{display:block;color:var(--muted);font-size:13px;line-height:18px}
@@ -438,23 +438,41 @@ summary{cursor:pointer}
  .hero{grid-template-columns:minmax(0,1fr)}
 }
 @media(max-width:980px){
+ /* на телефоне размытие под каждой панелью тормозит прокрутку: панели плотнее, размыта только нижняя полоса */
+ :root{--glass:rgba(250,252,249,.93);--glass-2:rgba(250,252,249,.88);--blur:none}
  #toasts{left:12px;right:12px;bottom:calc(88px + env(safe-area-inset-bottom));width:auto}
- .side{left:12px;right:12px;top:12px;bottom:auto;width:auto;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:10px 12px 10px 16px;border-radius:22px;position:relative;inset:auto;margin:12px 12px 0}
+ .side{left:12px;right:12px;top:12px;bottom:auto;width:auto;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:10px 16px;border-radius:22px;position:relative;inset:auto;margin:calc(12px + env(safe-area-inset-top)) 12px 0}
  .brand{padding:0;font-size:17px}
- .camp{display:flex;align-items:center;gap:12px;margin:0;min-width:0}.camp label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.camp select{width:200px;min-width:0}.camp span{padding:0;gap:12px}
- .dock{left:12px;right:12px;top:auto;bottom:calc(12px + env(safe-area-inset-bottom));width:auto;display:flex;justify-content:space-between;gap:0;padding:6px;border-radius:28px;background:linear-gradient(140deg,var(--glass),var(--glass-2) 60%,var(--glass));-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur);box-shadow:inset 0 1px 0 var(--rim),inset 0 0 0 1px var(--rim-2),0 18px 40px -14px rgba(10,30,20,.6)}
+ .camp{display:flex;align-items:center;gap:12px;margin:0;min-width:0}.camp label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.camp select{width:200px;min-width:0}.camp span{padding:0;gap:16px}
+ .dock{left:12px;right:12px;top:auto;bottom:calc(12px + env(safe-area-inset-bottom));width:auto;display:flex;justify-content:space-between;gap:0;padding:6px;border-radius:28px;background:color-mix(in srgb,var(--solid) 82%,transparent);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);box-shadow:inset 0 1px 0 var(--rim),inset 0 0 0 1px var(--rim-2),0 18px 40px -14px rgba(10,30,20,.6)}
  .dock i{display:none}
  .dock a{flex:1 1 0;min-width:0;height:52px;flex-direction:column;justify-content:center;gap:2px;padding:0 2px;border-radius:22px;font-size:11px;line-height:14px}
  .dock a[aria-current]{font-weight:500}
  .dock span{display:none}.dock small{display:block;font-size:11px;letter-spacing:-.02em}
- section>.lead{margin:0 0 16px;padding:12px 18px;border-radius:18px;background:var(--glass);-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur)}
- .page{margin:0;padding:0 12px 104px}
+ section>.lead{margin:0 0 16px;padding:12px 18px;border-radius:18px;background:var(--glass)}
+ .sheet-in{background:var(--solid);-webkit-backdrop-filter:none;backdrop-filter:none}
+ .page{margin:0;padding:0 12px calc(104px + env(safe-area-inset-bottom))}
  main{padding-top:20px}
- .stick{bottom:88px}
+ .stick{bottom:calc(88px + env(safe-area-inset-bottom))}
  .stand{grid-template-columns:minmax(0,1fr)}.call-box{position:relative;top:0;min-height:560px}
 }
+@media(max-width:980px) and (prefers-color-scheme:dark){:root{--glass:rgba(15,27,24,.93);--glass-2:rgba(15,27,24,.88)}}
+@media(max-width:980px) and (orientation:portrait){:root{--scene:url(scene-phone.webp)}}
+@media(max-width:980px) and (orientation:portrait) and (prefers-color-scheme:dark){:root{--scene:url(scene-night-phone.webp)}}
+/* пальцем: всё, на что нажимают, не ниже 42 точек; буквы в полях 16, иначе айфон приближает страницу */
+@media(pointer:coarse){
+ input,select{height:44px}input,textarea,select,label input,label textarea,label select,.sieve select,.svc select,.card .dots select{font-size:16px}
+ input[type=checkbox]{width:22px;height:22px}.check{min-height:44px}
+ .small{height:42px}.row .small{height:42px}.add .main,.put-key .small,.limits .small,.find .small,.source .small,#new-copy .small{height:44px}.round{width:44px;height:44px}
+ .seg button{height:40px}.pick .seg button{min-width:46px}.index button{min-height:42px}.funnel button{height:42px}
+ .acts .link,.save .link,.save>a,.tools .link,.engine .link,.out .link,.camp .link,.svc .link,.lead .link,.dialer .link,.body>.link{display:inline-flex;align-items:center;min-height:44px}
+ .card .dots select,.svc select{height:44px}.cell{min-height:40px;padding:6px 10px}
+ summary{padding:11px 0}#fine{padding-top:6px}#fine summary{padding:11px 0}.toast-x{width:40px;height:40px;margin:-6px -4px 0 0}
+ .put{width:44px;height:44px;top:2px;right:2px}.deal>.link{max-width:calc(100% - 40px);padding:4px 0}
+}
 @media(max-width:700px){
- .side{flex-wrap:wrap;gap:6px 12px}.camp{width:100%}.camp select{flex:1;width:auto}
+ /* название и «Новая» в первой строке, кампания во всю ширину под ними */
+ .side{flex-wrap:wrap;gap:4px 16px;padding:6px 14px 12px 16px}.camp{display:contents}.camp span{margin-left:auto}.camp select{order:3;flex:1 0 100%;width:100%}
  h1{font-size:28px;line-height:34px}
  main>section{gap:14px}.panel{padding:18px 16px;border-radius:22px}.flush{padding:6px}.hero{padding:22px 18px}
  .two,.three,.limits,.add,.line,#stages .line,#actions>fieldset>.line,.sub .line,#rules .line{grid-template-columns:minmax(0,1fr)}.line .check{height:auto}
@@ -462,12 +480,20 @@ summary{cursor:pointer}
  .key,.put-key{grid-template-columns:minmax(0,1fr)}.key{gap:12px}.key .save{justify-content:flex-start}.put-key .link{justify-self:start}
  .tiles{grid-template-columns:1fr 1fr}
  .board{flex-direction:column;height:auto;min-height:0;overflow:visible}.stage{flex:none;max-width:none;min-height:0;min-width:0}.cards{overflow:visible}
- .stage.slim{flex:none;min-height:0;padding:12px 18px;justify-items:start}
- .out{margin-left:0;padding:6px 14px;border-radius:999px;background:var(--glass)}
+ .stage.slim{display:none}      /* перетаскивать пальцем некуда, а этап меняют в карточке */
+ #p-results>.head{gap:10px 16px}#p-results #view{order:2}.out{gap:8px 16px;padding:0 14px;border-radius:999px;background:var(--glass)}.out:not(:has(:enabled)){display:none}
+ /* таблица листается вбок, а не сжимает текст в столбик по слову */
+ #table td{min-width:104px}#table td:last-child{min-width:176px}#table tr:first-child>td:first-child{min-width:168px}
  #queue-list table,#queue-list tbody{display:block}#queue-list thead{display:none}
- #queue-list tr{display:grid;grid-template-columns:1fr 1fr;gap:4px 16px;padding:12px 0;border-bottom:1px solid var(--hair)}
+ #queue-list tr{display:grid;grid-template-columns:1fr auto;gap:2px 16px;padding:14px 12px 4px;border-bottom:1px solid var(--hair)}#queue-list tr:last-child{border:0}
+ #queue-list td:nth-child(2){text-align:right}#queue-list td.none{display:none}#queue-list td:nth-child(3),#queue-list td:nth-child(4){grid-column:1/-1}#queue-list .acts>*+*{margin-left:20px}
  #queue-list td{padding:0;border:0}#queue-list .acts,#queue-list td[colspan]{grid-column:1/-1;text-align:left;white-space:normal}
- .call-box{min-height:520px;padding:24px 16px}
+ /* лицо поменьше: во время разговора под ним сразу видна расшифровка */
+ .call-box{min-height:0;gap:2px;padding:16px 16px 20px;border-radius:28px}.call-box h1{font-size:26px}.call-box .lead{min-height:0;margin-bottom:16px}
+ .orb{width:244px;height:244px;margin:0 0 8px}.face{width:104px;height:104px;font-size:46px}.face svg{width:44px;height:44px}
+ [data-screen=ring] .orb,[data-screen=talk] .orb{width:196px;height:196px}[data-screen=ring] .face,[data-screen=talk] .face{width:84px;height:84px;font-size:38px}[data-screen=ring] .face svg{width:36px;height:36px}
+ .who{font-size:26px;line-height:34px;min-height:34px}.call-keys{margin-top:12px}.say:empty{min-height:0;margin:0}
+ #lines{max-height:min(38vh,340px)}
  .deal-row{grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;padding:14px 12px}.deal-row .whom{grid-row:1;grid-column:1}.deal-row time{grid-row:1;grid-column:2;align-self:start}
  .deal-row .gist{grid-column:1/-1}.deal-row .gist:empty{display:none}.fate{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center}.fate .dim{padding:0}.todo{margin:0}
  .sieve input{flex:1 1 100%;max-width:none}.sieve select{flex:1 1 calc(50% - 4px);min-width:0;max-width:none}.found-note{margin:0;padding:4px 8px}.found-note:has(.link[hidden]){display:none}
@@ -475,12 +501,21 @@ summary{cursor:pointer}
  .totals{gap:12px 32px}.net{padding:18px 16px}
  .sheet{inset:auto 0 0 0;width:100%;height:calc(100dvh - 40px)}.sheet-in{padding:0 18px 28px;border-radius:28px 28px 0 0}.sheet header{margin:0 -18px;padding:16px 12px 10px 18px}
  @keyframes sheet{from{transform:translateY(40px);opacity:0}}
- .row .use{min-width:0}
+ /* голос: имя слева, справа круглая кнопка прослушивания и «Выбрать» */
+ .row{grid-template-columns:minmax(0,1fr) auto auto;gap:10px;padding:8px 8px 8px 14px}.row>[data-sample]{order:1}.row>:last-child{order:2}.row .use{min-width:0}
+ .row [data-sample]{position:relative;width:44px;height:44px;padding:0;font-size:0}
+ .row [data-sample]::before{content:"";width:0;height:0;margin-left:3px;border:solid transparent;border-width:8px 0 8px 13px;border-left-color:currentColor}
+ .row [data-sample].on::before{width:14px;height:14px;margin:0;border:0;border-radius:3px;background:currentColor}
+ .row [data-label^="Запис"]:not(.on)::before{width:14px;height:14px;margin:0;border:0;border-radius:50%;background:var(--call-end)}
+ /* сервисы листаются вбок: до самих голосов не надо крутить пять экранов */
+ #services{display:flex;gap:10px;margin:0 -16px;padding:0 16px 4px;overflow-x:auto;scroll-snap-type:x mandatory;scroll-padding:0 16px;scrollbar-width:none}.svc{flex:0 0 84%;scroll-snap-align:start}
+ .filters .seg{width:100%}.filters .seg[data-filter=gender] button{flex:1}.filters input{flex:1 1 100%}
  .chart{padding-left:52px}.grid{left:52px}.bar-day:nth-child(4n) span{display:none}.bar-day:last-child span{right:0}
- .seg.big button{padding:0 16px}#view{width:100%}#view button{flex:1;padding:0 8px}
+ .seg.big button{padding:0 14px}#view{width:100%}#view button{flex:1;padding:0 8px}
  .engine{grid-template-columns:minmax(0,1fr) auto}.engine>.seg.big button{padding:0 14px}
  .lead .link{margin:0 16px 0 0}
  .lines li{max-width:92%}
  #live-calls{grid-template-columns:1fr 1fr}.call{grid-template-columns:minmax(0,1fr) auto;padding:12px}.call .pulse{display:none}.call b,.call span,.call p,.call .link{grid-column:1/-1}.call time{grid-column:2;grid-row:2}.call span{grid-column:1}
  #counts>div,#counts>div:nth-child(-n+2){grid-column:span 3}#counts>div:first-child{grid-column:1/-1}
+ #meters>div{grid-column:span 3}#meters>div:last-child{grid-column:1/-1}
 }

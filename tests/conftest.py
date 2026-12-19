@@ -54,7 +54,7 @@ def clean(monkeypatch):
     shutil.rmtree(config.DATA / "tts", ignore_errors=True)
     (config.DATA / "keys.json").unlink(missing_ok=True)
     fakes.ELEVEN.clear()
-    fakes.VOICES.update(said=[], fail={}, lists=0, edges=0)
+    fakes.VOICES.update(said=[], fail={}, lists=0, edges=0, wait=0)
     main.asked.clear()
     fakes.GEMINI.update(interrupted=0, slow=0, deaf=0, phrases=[], usage=None, models=[], notes=[], texts=[], down=None, drawl=0)
     fakes.YANDEX.update(text="", sent=[], wait=0, fail=0)

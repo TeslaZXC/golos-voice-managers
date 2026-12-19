@@ -10,7 +10,7 @@ if [ "$1" = keys ]; then
   { grep -E '^(GEMINI_API_KEY|AITUNNEL_API_KEY|YANDEX_API_KEY|YANDEX_FOLDER_ID|FISH_API_KEY|INWORLD_API_KEY|CARTESIA_API_KEY|ELEVENLABS_API_KEY)=' .env | tr -d '\r'
     echo "APP_PASSWORD=$(sed -n 's/^Пароль: *//p' 'Вход на сайт.txt' | tr -d '\r')"
     echo "APP_HOSTS=www.dartyr.fun"; echo "APP_BASE=/golos/"
-    echo "GEMINI_PROXY=socks5h://127.0.0.1:10808"; } |
+    echo "GEMINI_PROXY=socks5h://127.0.0.1:10811,socks5h://127.0.0.1:10812,socks5h://127.0.0.1:10808"; } |
   ssh botlead 'umask 077; cat > /opt/voicebot/.env; chown voicebot: /opt/voicebot/.env'
 fi
 ssh botlead 'systemctl restart voicebot; for i in $(seq 30); do sleep 1; curl -s -o /dev/null -H "Host: www.dartyr.fun" http://127.0.0.1:18300/ && break; done; systemctl is-active voicebot; curl -s -o /dev/null -w "ответ %{http_code}\n" -H "Host: www.dartyr.fun" http://127.0.0.1:18300/'

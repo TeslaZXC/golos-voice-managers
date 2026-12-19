@@ -1,5 +1,6 @@
 import asyncio
 import json
+import re
 import time
 import wave
 
@@ -8,7 +9,7 @@ import numpy as np
 import pytest
 import websockets
 
-from app import call, config, greeting, speech, store
+from app import call, config, greeting, main, speech, store
 from app.audio import Recorder, Vad
 from tests import fakes
 
@@ -241,6 +242,19 @@ def test_keys_never_leave_server():
         assert "SECRET" not in httpx.get(f"http://{BASE}{url}").text
     for url in ("/.env", "/../.env", "/%2e%2e/%2e%2e/.env", "/audio/call/..%2f..%2f.env"):
         assert httpx.get(f"http://{BASE}{url}").status_code == 404
+
+
+def test_page_files_are_cached_by_version():
+    """Скрипты и стили с версией в адресе браузер больше не переспрашивает, а страница всегда свежая."""
+    page = httpx.get(f"http://{BASE}/")
+    v = main.version()
+    assert page.headers["cache-control"] == "no-cache" and f'src="app.js?v={v}"' in page.text and f'href="style.css?v={v}"' in page.text
+    made = json.loads(page.text.split('<script type="importmap">')[1].split("</script>")[0])["imports"]
+    for name in {m for f in main.STATIC.glob("*.js") for m in re.findall(r'from "(\./[\w-]+\.js)"', f.read_text(encoding="utf-8"))}:
+        assert made[name] == f"{name}?v={v}"      # иначе один модуль загрузится дважды, старый и новый
+    for url, want in ((made["./core.js"], "immutable"), ("/core.js", "no-cache"), ("/core.js?v=old", "no-cache"), ("/scene-phone.webp", "max-age=604800")):
+        r = httpx.get(f"http://{BASE}/{url.lstrip('./')}")
+        assert r.status_code == 200 and want in r.headers["cache-control"]
 
 
 def test_foreign_sites_blocked():

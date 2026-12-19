@@ -43,7 +43,7 @@ class Gate:
             return await self.app(scope, receive, send)
         headers = {k.decode("latin-1"): v.decode("latin-1") for k, v in scope["headers"]}
         path = scope["path"]
-        if path in ("/style.css", "/scene.webp", "/scene-night.webp") or valid(headers.get("cookie", "")):
+        if path in ("/style.css", "/scene.webp", "/scene-night.webp", "/scene-phone.webp", "/scene-night-phone.webp") or valid(headers.get("cookie", "")):
             return await self.app(scope, receive, send)
         if scope["type"] == "websocket":
             await receive()

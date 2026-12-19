@@ -131,6 +131,7 @@ function over(t) {
   $("#mute").setAttribute("aria-pressed", "false");
   heard(null);
   if (t.query && !t.ready && !t.fail && !t.byUser) t.fail = "Соединиться не удалось. Обновите страницу и попробуйте ещё раз";
+  if (t.ready && !t.fail && !t.finish && !t.byUser) t.fail = "Связь с сервером прервалась. Разговор сохранён в журнале";
   if (!t.ready && !t.fail) { caller(); return idle(); }      // отменили до ответа: говорить не о чем
   $("#who-name").textContent = t.ready ? "Разговор окончен" : "Не получилось";
   $("#timer").textContent = t.ready ? mmss((performance.now() - started) / 1000) : "";

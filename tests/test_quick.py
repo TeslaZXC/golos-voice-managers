@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from app import config, extract, profile, spend, store, stt
-from app.call import BLUR, CUT, ECHO, NEARBY, without_echo
+from app.call import BLUR, CUT, ECHO, NEARBY, Call, without_echo
 from tests import fakes
 from tests.conftest import BASE
 from tests.test_app import last_call, put, run
@@ -174,7 +174,8 @@ def test_quick_word_before_a_slow_answer(monkeypatch, slow, nods, want):
     m = last_call()["metrics"]
     assert len(words) == want and said() == ["пшеница есть"] and len(said("bot")) == 2 and not m.get("nods")      # сам ответ на месте
     if want:
-        assert 450 <= m["ack_ms"][0] <= 750 < m["server_ms"][0], m
+        soon = Call.RESPOND * 1000
+        assert soon - 50 <= m["ack_ms"][0] <= soon + 250 < m["server_ms"][0], m
 
 
 def test_rustle_only_delays_the_quick_word(monkeypatch):

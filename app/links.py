@@ -1,13 +1,18 @@
 """Связь с Gemini Live. Тексты ошибок можно показывать людям: ключей в них нет."""
 from contextlib import asynccontextmanager
+from functools import partial
 
 import websockets
 
-from . import config, gem
+from . import config, gem, net
 
 
 class CallError(Exception):
     """Текст ошибки можно показывать пользователю: ключей в нём нет."""
+
+
+class Limit(CallError):
+    """Сработал лимит трат: повторять запрос незачем."""
 
 
 def explain(text: str, code=None) -> str:
@@ -23,20 +28,32 @@ def explain(text: str, code=None) -> str:
     return "Gemini закрыл соединение" + (f" (код {code})." if code else ".")
 
 
+def final(text: str, code=None) -> bool:
+    """Google закрыл соединение по делу: ключ, страна, лимит или модель. Соединяться заново незачем."""
+    return not explain(text, code).startswith("Gemini закрыл")
+
+
 def check_keys():
     if not config.key_for("gemini"):
         raise CallError("Нет ключа Gemini. Вставьте его в настройках, раздел «Ключи», и нажмите ещё раз.")
 
 
+async def dial(way: str):
+    """Одно соединение. way — прокси, пусто — напрямую или через прокси из настроек системы."""
+    ws = await websockets.connect(config.env("GEMINI_WS_URL", config.GEMINI_WS),
+                                  additional_headers={"x-goog-api-key": config.key_for("gemini")},
+                                  max_size=None, compression=None, open_timeout=12, close_timeout=1, proxy=way or True)
+    ws.way = way
+    return ws
+
+
 @asynccontextmanager
-async def gemini(model=config.MODELS[0]):
-    """Соединение с Gemini Live. Без сжатия: звук не сжимается, а задержку оно добавляет."""
+async def gemini(model=config.MODELS[0], avoid=""):
+    """Соединение с Gemini Live. Без сжатия: звук не сжимается, а задержку оно добавляет. avoid — путь, на котором связь встала."""
+    ws = None
     try:
-        async with websockets.connect(config.env("GEMINI_WS_URL", config.GEMINI_WS),
-                                      additional_headers={"x-goog-api-key": config.key_for("gemini")},
-                                      max_size=None, compression=None, open_timeout=12, close_timeout=1,
-                                      proxy=config.env("GEMINI_PROXY") or True) as ws:
-            yield ws
+        ws = await net.race([partial(dial, way) for way in net.routes(avoid)], net.SPARE, drop=lambda late: late.close())
+        yield ws
     except websockets.InvalidStatus as e:
         if e.response.status_code == 429:
             gem.refused("live", model)
@@ -47,6 +64,9 @@ async def gemini(model=config.MODELS[0]):
         raise CallError(explain(e.rcvd.reason if e.rcvd else "", e.rcvd.code if e.rcvd else None)) from None
     except (OSError, TimeoutError, websockets.WebSocketException):
         raise CallError("Нет связи с Gemini. Проверьте интернет и VPN.") from None
+    finally:
+        if ws:
+            await ws.close()
 
 
 def voice_setup(voice: dict) -> dict:

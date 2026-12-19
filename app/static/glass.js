@@ -1,6 +1,6 @@
-// Преломление по краю стекла, как в толстой линзе. Умеет только Chrome и Edge, в остальных браузерах остаётся обычное размытие.
+// Преломление по краю стекла, как в толстой линзе. Умеет только Chrome и Edge, в остальных браузерах остаётся обычное размытие. Телефону это тяжело, там стекло простое.
 const EDGE = 26, BEND = 46;
-const able = !!window.chrome && CSS.supports("backdrop-filter", "url(#x)") && !matchMedia("(prefers-reduced-transparency:reduce),(prefers-contrast:more)").matches;
+const able = !!window.chrome && matchMedia("(min-width:981px)").matches && CSS.supports("backdrop-filter", "url(#x)") && !matchMedia("(prefers-reduced-transparency:reduce),(prefers-contrast:more)").matches;
 const NS = "http://www.w3.org/2000/svg";
 const node = (tag, props) => { const n = document.createElementNS(NS, tag); for (const k in props) n.setAttribute(k, props[k]); return n; };
 

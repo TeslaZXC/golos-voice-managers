@@ -2,7 +2,7 @@
 const START = 0.02, TAIL = [0.06, 0.18], FADE = 0.04;   // перебитый робот договаривает слог и гаснет, а не обрывается
 
 export class Talk {
-  constructor(on) { this.on = on; this.nodes = []; this.next = 0; this.loud = 0; this.floor = 0.004; }
+  constructor(on) { this.on = on; this.nodes = []; this.next = 0; this.loud = 0; this.floor = 0.004; this.cushion = 0.03; }
 
   // Микрофон и звук готовим до соединения: разрешение браузер спросит, пока идут гудки
   async prepare({ headset, room }) {
@@ -54,7 +54,7 @@ export class Talk {
 
   dial(query) {
     this.query = query;
-    this.connect(2);
+    this.connect(3);
   }
 
   // громкость по частотам для рисунка: кто сейчас говорит, тот и светится
@@ -89,14 +89,17 @@ export class Talk {
     };
   }
 
+  // соединение может зависнуть в дороге (мобильная сеть, VPN): дольше пяти секунд не ждём и набираем ещё раз, гудки продолжаются
   connect(retries) {
     let opened = false;
-    this.ws = new WebSocket(new URL(this.query, document.baseURI.replace(/^http/, "ws")));
-    this.ws.binaryType = "arraybuffer";
-    this.ws.onmessage = (e) => typeof e.data === "string" ? this.event(JSON.parse(e.data)) : this.play(e.data);
-    this.ws.onopen = () => { opened = true; };
-    // разовый обрыв сети при соединении — не повод бросать звонок
-    this.ws.onclose = () => { if (!opened && !this.over && retries) setTimeout(() => this.over || this.connect(retries - 1), 700); else this.stop(); };
+    const ws = this.ws = new WebSocket(new URL(this.query, document.baseURI.replace(/^http/, "ws"))), stuck = setTimeout(() => ws.close(), 5000);
+    ws.binaryType = "arraybuffer";
+    ws.onmessage = (e) => typeof e.data === "string" ? this.event(JSON.parse(e.data)) : this.play(e.data);
+    ws.onopen = () => { opened = true; clearTimeout(stuck); };
+    ws.onclose = () => {
+      clearTimeout(stuck);
+      if (!opened && !this.over && retries) setTimeout(() => this.over || this.connect(retries - 1), 500); else this.stop();
+    };
   }
 
   event(m) {
@@ -149,7 +152,9 @@ export class Talk {
 
   play(buf) {
     const audio = this.sound(buf), t = this.out.currentTime, fresh = !this.playing;
-    const at = Math.max(this.next, this.fading || 0, this.after || 0, t + 0.03);
+    // звук не успел доехать, и голос запнулся: дальше держим запас побольше, чтобы слова не рвались
+    if (fresh && !this.waiting && this.next && t - this.next < 0.4) this.cushion = Math.min(0.15, this.cushion + 0.04);
+    const at = Math.max(this.next, this.fading || 0, this.after || 0, t + (fresh ? this.cushion : 0.03));
     if (fresh && this.waiting && this.lastLoud) {      // reply_ms — ответ по делу, latency_ms — первый звук робота, если раньше не было короткого отклика
       this.waiting = false;
       if (!this.after) this.metric("latency_ms", this.since(at - t));

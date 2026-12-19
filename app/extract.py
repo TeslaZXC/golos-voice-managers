@@ -15,7 +15,7 @@ from difflib import SequenceMatcher
 import httpx
 import numpy as np
 
-from . import actions, config, gem, profile, store, stt
+from . import actions, config, gem, net, profile, store, stt
 from .numbers_ru import numbers, parse
 
 log = logging.getLogger("extract")
@@ -100,8 +100,9 @@ async def ask(text: str, call_id="", sounds=(), schema=SCHEMA, models=(MODELS[0]
     parts = [{"text": text}, *(p for about, wav in sounds for p in ({"text": about}, {"inlineData": {"mimeType": "audio/wav", "data": base64.b64encode(wav).decode()}}))]
     body = {"contents": [{"parts": parts}], "generationConfig": {"temperature": 0, "responseMimeType": "application/json", "responseSchema": schema}}
     problem = ""
-    async with httpx.AsyncClient(proxy=config.env("GEMINI_PROXY") or None, timeout=httpx.Timeout(wait, connect=10)) as http:
-        for model in models:
+    ways = net.routes()
+    for n, model in enumerate(models):      # каждая новая попытка идёт другим путём
+        async with httpx.AsyncClient(proxy=ways[n % len(ways)] or None, timeout=httpx.Timeout(wait, connect=10)) as http:
             try:
                 r = await http.post(f"{base}/v1beta/models/{model}:generateContent", json=body,
                                     headers={"x-goog-api-key": config.key_for("gemini")})
@@ -113,8 +114,8 @@ async def ask(text: str, call_id="", sounds=(), schema=SCHEMA, models=(MODELS[0]
                 problem = f"ответ {r.status_code}"
             except (httpx.HTTPError, KeyError, IndexError, ValueError) as e:
                 problem = type(e).__name__
-            log.warning("разбор: %s, %s", model, problem)
-            await asyncio.sleep(0.5)
+        log.warning("разбор: %s, %s", model, problem)
+        await asyncio.sleep(0.5)
     raise RuntimeError(f"Не удалось разобрать разговор ({problem}). Нажмите «Разобрать заново».")
 
 

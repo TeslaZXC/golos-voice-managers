@@ -15,7 +15,7 @@ import wave
 import httpx
 import numpy as np
 
-from . import config, services, spend, tunnel
+from . import config, net, services, spend, tunnel
 from .audio import IN_RATE
 from .links import CallError
 
@@ -23,6 +23,7 @@ log = logging.getLogger("stt")
 TIMEOUT = httpx.Timeout(6, connect=3)
 YANDEX = services.YANDEX_STT
 QUICK = httpx.Timeout(2.5, connect=1.5)      # человек ждёт ответа: дольше этого слушать будет сам Gemini
+LATE = 0.5      # обычно текст готов за 0,25 с; молчит дольше — потерялся пакет, спрашиваем ещё раз по другому соединению
 LONGEST = 24 * IN_RATE * 2      # Яндекс принимает до 30 секунд за раз
 # так модели «расшифровывают» тишину и шум: этого текста в обучающих роликах было слишком много
 GHOST = re.compile(r"субтитр|продолжение следует|спасибо за просмотр|подписывайтесь|dimatorzok|amara\.org|^\W*$", re.I)
@@ -82,7 +83,7 @@ def halves(pcm: bytes) -> list:
 
 
 async def hear(http: httpx.AsyncClient, model: str, pcm: bytes, call_id="", words="") -> str:
-    """Текст фразы. Пустая строка — речи нет. Повторов нет: повтор стоит денег."""
+    """Текст фразы. Пустая строка — речи нет."""
     if services.owner(model) == "yandex":
         return " ".join(filter(None, await asyncio.gather(*(one(http, model, x, call_id, words) for x in halves(pcm)))))
     return await one(http, model, pcm, call_id, words)
@@ -93,28 +94,38 @@ async def one(http, model, pcm, call_id, words) -> str:
     name = services.NAMES[where]
     if not config.key_for(where):
         raise CallError(f"Нет ключа {name}.")
-    rid, asked = spend.reserve("hear", {"model": model, "id": "", "provider": where}, "", call_id, cost(model, seconds)), time.monotonic()
+    paid, asked, mine = {"model": model, "id": "", "provider": where}, time.monotonic(), []
+
+    async def ask():
+        """Один запрос. Второй, вдогонку опоздавшему, тоже платный: 16 копеек против секунд тишины."""
+        mine.append(rid := spend.reserve("hear", paid, "", call_id, cost(model, seconds)))
+        try:
+            if where == "yandex":
+                r = await http.post(config.env("YANDEX_STT_URL", YANDEX), headers={"Authorization": "Api-Key " + config.key_for(where)}, content=pcm, timeout=QUICK,
+                                    params={"lang": "ru-RU", "topic": "general", "format": "lpcm", "sampleRateHertz": IN_RATE})
+            else:
+                form = {"model": model, "language": "ru"} | ({"prompt": words} if words and config.STT_MODELS[model].get("prompt") else {})
+                r = await http.post(tunnel.base() + "/audio/transcriptions", headers=tunnel.auth(), data=form,
+                                    files={"file": ("phrase.wav", wav(pcm), "audio/wav")}, timeout=TIMEOUT)
+        except (httpx.ConnectError, httpx.ConnectTimeout):
+            spend.cancel(rid)
+            raise
+        if r.status_code != 200:
+            spend.cancel(rid)
+        return r
     try:
-        if where == "yandex":
-            r = await http.post(config.env("YANDEX_STT_URL", YANDEX), headers={"Authorization": "Api-Key " + config.key_for(where)}, content=pcm, timeout=QUICK,
-                                params={"lang": "ru-RU", "topic": "general", "format": "lpcm", "sampleRateHertz": IN_RATE})
-        else:
-            form = {"model": model, "language": "ru"} | ({"prompt": words} if words and config.STT_MODELS[model].get("prompt") else {})
-            r = await http.post(tunnel.base() + "/audio/transcriptions", headers=tunnel.auth(), data=form,
-                                files={"file": ("phrase.wav", wav(pcm), "audio/wav")}, timeout=TIMEOUT)
+        r = await net.race([ask, ask] if where == "yandex" else [ask], LATE)
     except (httpx.ConnectError, httpx.ConnectTimeout):
-        spend.cancel(rid)
         raise CallError(f"Нет связи с {name}.") from None
     except httpx.HTTPError:
         raise CallError(f"{name} не успел распознать фразу.") from None
     if r.status_code != 200:
-        spend.cancel(rid)
         log.warning("распознавание %s: %s %s", model, r.status_code, r.text[:200])
         raise CallError("Яндекс не пустил ключ: сервисному аккаунту нужна роль ai.speechkit-stt.user." if where == "yandex" and r.status_code == 403 else services.error(where, r.status_code))
     try:
         data = r.json()
         text, usage = str(data.get("result" if where == "yandex" else "text") or "").strip(), data.get("usage") or {}
-        spend.settle(rid, usage.get("cost_rub"), usage.get("balance"))
+        spend.settle(mine[0], usage.get("cost_rub"), usage.get("balance"))
     except (ValueError, AttributeError):
         raise CallError(f"{name} прислал непонятный ответ.") from None
     spend.set_wait(model, time.monotonic() - asked)

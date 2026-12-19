@@ -1,0 +1,22 @@
+[Unit]
+Description=Туннель до Gemini для голосовых менеджеров (SOCKS5 127.0.0.1:10811 и 10812)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=voicetunnel
+Group=voicetunnel
+# выходы берём из готовых настроек xray на этом сервере; нет их — работаем со вчерашними
+ExecStartPre=-+/usr/bin/python3 /opt/voicebot-tunnel/tunnel.py /etc/xray-tg/config.json /etc/voicebot-tunnel/config.json
+ExecStart=/usr/local/bin/xray run -c /etc/voicebot-tunnel/config.json
+Restart=always
+RestartSec=3
+LimitNOFILE=8192
+MemoryMax=100M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

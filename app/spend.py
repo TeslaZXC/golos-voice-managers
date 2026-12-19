@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from . import config, gem, services, store
-from .links import CallError
+from .links import Limit
 
 ZONE = ZoneInfo("Europe/Moscow")
 LIMITS = {"day": 50, "call": 10, "keep": 20}   # рублей: в день, на один разговор, неснижаемый остаток на балансе
@@ -115,7 +115,7 @@ def reserve(kind, voice, text, call_id="", cost=None) -> int:
     ours = voice.get("provider", "tunnel") == "tunnel"
     with _lock:      # два разговора сразу не должны вдвоём проскочить под один лимит
         if why := blocked(call_id, cost, "tunnel" if ours else voice["provider"]):
-            raise CallError(why)
+            raise Limit(why)
         rid = _add(kind, voice, len(text), cost, 0, call_id)
         if ours and (money := balance()):
             _set("balance", {**money, "rub": round(money["rub"] - cost, 4)})

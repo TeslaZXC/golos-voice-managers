@@ -149,7 +149,7 @@ async function contacts() {
     const status = el("td"), next = el("td"), [what, time] = ahead(c);
     const row = el("tr", {},
       el("td", {}, el("b", { textContent: c.name || "Без названия" }), dim(tel(c.phone) + (training(c) ? ", учебный" : ""))),
-      status, el("td", { textContent: c.stage || "—" }), next,
+      status, el("td", { textContent: c.stage || "—", className: c.stage ? "" : "none" }), next,
       el("td", { className: "acts" }, call, btn("История", () => past(c, row), "link"), btn("Удалить", () => drop(c), "link")));
     row.dataset.id = c.id;
     let was;

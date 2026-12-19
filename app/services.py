@@ -10,7 +10,7 @@ import re
 
 import httpx
 
-from . import config, gem, store
+from . import config, gem, net, store
 from .links import CallError, explain
 
 RATE = 24000
@@ -152,8 +152,7 @@ def base(service) -> str:
 
 def client(service) -> httpx.AsyncClient:
     """Соединение живёт весь разговор: новая фраза не тратит четверть секунды на знакомство с сервером."""
-    proxy = config.env("ELEVENLABS_PROXY") or config.env("GEMINI_PROXY") if service == "eleven" else ""
-    return httpx.AsyncClient(timeout=TIMEOUT, limits=httpx.Limits(keepalive_expiry=60), proxy=proxy or None)
+    return net.client(TIMEOUT, config.env("ELEVENLABS_PROXY") or net.routes()[0] if service == "eleven" else "")
 
 
 # ---------- цена ----------
@@ -253,7 +252,7 @@ async def check(service) -> int:
     """Работает ли ключ. Спрашиваем то, за что не берут денег. Возвращает, сколько голосов он открыл."""
     if service in ("cartesia", "fish", "inworld", "eleven"):
         return await fetch(service)
-    key, proxy = config.key_for(service), config.env("GEMINI_PROXY") or None if service == "gemini" else None
+    key, proxy = config.key_for(service), net.routes()[0] or None if service == "gemini" else None
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(15, connect=8), proxy=proxy) as http:
             if service == "gemini":

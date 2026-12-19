@@ -134,11 +134,19 @@ const hint = (p) => {
   if (p === "tunnel") return S.keys.tunnel ? `${perMin(p)}. Образец записывается один раз за ${rub(S.voices.find((v) => v.provider === p)?.sample_rub || 0)}` : "Нужен ключ AITUNNEL";
   return perMin(p);
 };
+const opened = new Set();
 export function list() {
   const q = filter.text.toLowerCase();
   const shown = S.voices.filter((v) => (!filter.provider || v.provider === filter.provider) && (!filter.gender || v.gender === filter.gender) && (v.name + " " + v.note).toLowerCase().includes(q));
   const of = (p) => shown.filter((v) => v.provider === p);
-  const group = (title, p, part, badge = medal(p)) => part.length > 0 && panel(el("h2", {}, title, badge, el("small", { textContent: hint(p) })), el("div", { className: "rows" }, part.map(row)));
+  // длинный список показываем не весь: сначала несколько голосов и выбранный, остальные по кнопке
+  const few = innerWidth < 700 ? 4 : 8, whole = (title) => q || filter.provider || opened.has(title);
+  const group = (title, p, part, badge = medal(p)) => {
+    if (!part.length) return false;
+    const some = whole(title) || part.length <= few + 2 ? part : part.filter((v, i) => i < few || v.id === S.manager.voice);
+    return panel(el("h2", {}, title, badge, el("small", { textContent: hint(p) })), el("div", { className: "rows" }, some.map(row)),
+      some.length < part.length && btn(`Показать все ${part.length}`, () => { opened.add(title); list(); }, "small all"));
+  };
   const tier = (title, note, groups) => groups.some(Boolean) ? [el("h2", { className: "tier" }, title, el("small", { textContent: note })), ...groups.filter(Boolean)] : [];
   // у ElevenLabs полсотни голосов сверх отобранных: они в самом низу, чтобы не заслонять Cartesia и Яндекс
   $("#list").replaceChildren(

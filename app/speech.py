@@ -15,7 +15,7 @@ from contextlib import aclosing
 import httpx
 import numpy as np
 
-from . import config, services, spend, store
+from . import config, net, services, spend, store
 from .audio import OUT_RATE, loudness, scaled
 from .links import CallError
 
@@ -101,19 +101,26 @@ async def tight(source, tail):
 LOST = (httpx.ConnectError, httpx.ConnectTimeout, httpx.ProxyError)      # запрос до сервиса не дошёл
 
 
-async def opened(http, url, headers, body):
+async def opened(http, url, headers, body, again=True):
     """Ответ сервиса. Если не соединились, пробуем ещё раз: запрос не ушёл, платить не за что."""
     request = http.build_request("POST", url, headers=headers, json=body)
     try:
         return await http.send(request, stream=True)
     except LOST as e:
+        if not again:
+            raise
         log.warning("нет соединения (%s), пробуем ещё раз", type(e).__name__)
         await asyncio.sleep(0.2)
     return await http.send(request, stream=True)
 
 
+def late(model: str) -> float:
+    """Сколько ждать первый звук, прежде чем попросить ещё раз: вдвое дольше обычного для этой модели."""
+    return min(1.5, max(0.7, 2 * (spend.wait(model) or 0)))
+
+
 async def voiced(http: httpx.AsyncClient, voice: dict, text: str, kind, call_id, before):
-    """Куски PCM 24 кГц. Дошедший до сервиса запрос сам не повторяет: повтор стоит денег."""
+    """Куски PCM 24 кГц. В живом разговоре опоздавшую фразу просим второй раз: она стоит копейки, а молчание робота — клиента."""
     text, file, service = text.strip(), path(voice, text), voice["provider"]
     if file.is_file():
         pcm = file.read_bytes()
@@ -124,19 +131,39 @@ async def voiced(http: httpx.AsyncClient, voice: dict, text: str, kind, call_id,
         return
     if not config.key_for(service):
         raise CallError(f"Для этого голоса нужен ключ {services.NAMES[service]}. Вставьте его в настройках, раздел «Ключи».")
-    rid, whole, asked = spend.reserve(kind, voice, text, call_id), bytearray(), time.monotonic()
+    whole, asked = bytearray(), time.monotonic()
     url, headers, body = services.request(voice, spoken(text), before)
     gain, rest = GAINS.get(voice["id"]) or store.setting("gain:" + voice["id"]) or 1.0, b""
+    # медленные голоса дорогие, и ждать их — обычное дело. Остальным вторую попытку даёт net.race: и после сбоя, и вдогонку
+    hurry = kind == "call" and not services.MODELS[voice["model"]].get("slow")
+
+    async def ask():
+        """Запрос до первого звука: (ответ, номер в учёте, остальной звук, первый кусок)."""
+        rid = spend.reserve(kind, voice, text, call_id)
+        try:
+            r = await opened(http, url, headers, body, again=not hurry)
+        except LOST:
+            spend.cancel(rid)      # запрос не дошёл, платить не за что
+            raise
+        if r.status_code != 200:
+            spend.cancel(rid)
+            return r, rid, None, b""
+        sound = services.sound(service, r)
+        try:
+            return r, rid, sound, await anext(sound, b"")
+        except BaseException:
+            await r.aclose()
+            raise
     try:
-        async with aclosing(await opened(http, url, headers, body)) as r:
+        r, rid, sound, chunk = await net.race([ask, ask] if hurry else [ask], late(voice["model"]), drop=lambda x: x[0].aclose())
+        async with aclosing(r):
             if r.status_code != 200:
-                spend.cancel(rid)
                 detail = (await r.aread()).decode("utf-8", "replace")[:300]
                 log.warning("%s %s: %s", service, r.status_code, detail)
                 raise CallError(services.error(service, r.status_code, detail))
             if service == "tunnel":
                 spend.settle(rid, number(r.headers, "cost-rub"), number(r.headers, "balance"))
-            async for chunk in services.sound(service, r):
+            while chunk:
                 if not whole and not rest and chunk[:4] == b"RIFF":      # звук с заголовком WAV: играть нужно только сам звук
                     chunk = chunk[chunk.find(b"data") + 8:]
                 chunk = rest + chunk
@@ -147,8 +174,8 @@ async def voiced(http: httpx.AsyncClient, voice: dict, text: str, kind, call_id,
                         spend.set_wait(voice["model"], time.monotonic() - asked)
                     whole += chunk[:cut]
                     yield scaled(chunk[:cut], gain)
+                chunk = await anext(sound, b"")
     except LOST:
-        spend.cancel(rid)      # запрос не дошёл, платить не за что
         raise CallError(f"Нет связи с {services.NAMES[service]}.") from None
     except httpx.HTTPError:
         raise CallError(f"{services.NAMES[service]} оборвал озвучку.") from None

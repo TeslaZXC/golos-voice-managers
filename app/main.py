@@ -1,6 +1,7 @@
 """Веб-сервер: API, страницы и канал разговора."""
 import asyncio
 import csv
+import hashlib
 import io
 import json
 import logging
@@ -69,8 +70,31 @@ async def guard(request: Request, call_next):
         return JSONResponse({"detail": "Чужой источник запроса"}, 403)
     response = await call_next(request)
     if not request.url.path.startswith("/audio/"):
-        response.headers["Cache-Control"] = "no-cache"
+        # файл с версией в адресе не меняется никогда, картинки меняются редко, остальное браузер переспрашивает
+        own = request.url.path.endswith((".js", ".css")) and request.query_params.get("v") == version()
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable" if own else "public, max-age=604800" if request.url.path.endswith(".webp") else "no-cache"
     return response
+
+
+STATIC = config.ROOT / "app" / "static"
+
+
+def version() -> str:
+    """Отпечаток файлов страницы. Любой файл поменялся — поменялись адреса всех, и старые копии в браузерах не мешают."""
+    files = sorted(STATIC.glob("*.*"))
+    return hashlib.sha256(repr([(f.name, f.stat().st_size, f.stat().st_mtime_ns) for f in files]).encode()).hexdigest()[:10]
+
+
+@app.get("/")
+def page():
+    """Страница с версиями в адресах. Скрипты браузер получает сразу все, а не узнаёт о них по цепочке."""
+    v = version()
+    names = [f.name for f in sorted(STATIC.glob("*.js")) if f.name != "mic.js"]
+    head = f'<script type="importmap">{json.dumps({"imports": {"./" + n: f"./{n}?v={v}" for n in names}})}</script>\n'
+    head += "".join(f'<link rel="modulepreload" href="{n}?v={v}">\n' for n in names)
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    html = html.replace('href="style.css"', f'href="style.css?v={v}"').replace('src="app.js"', f'src="app.js?v={v}"').replace("</head>", head + "</head>", 1)
+    return Response(html, media_type="text/html; charset=utf-8")
 
 
 asked: dict = {}      # когда и чем кончилась последняя попытка узнать голоса аккаунта
@@ -667,4 +691,4 @@ async def tell(ws, text):
         pass
 
 
-app.mount("/", StaticFiles(directory=config.ROOT / "app" / "static", html=True))
+app.mount("/", StaticFiles(directory=STATIC, html=True))

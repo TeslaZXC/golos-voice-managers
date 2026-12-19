@@ -142,7 +142,7 @@ async def eleven(reader, writer):
         assert "SECRET-Y" in head and "sampleRateHertz=16000" in head and not size % 2
         YANDEX["sent"].append(round(size / 32000, 2))
         n = len(YANDEX["sent"])
-        await asyncio.sleep(YANDEX["wait"])
+        await asyncio.sleep(YANDEX["wait"](n) if callable(YANDEX["wait"]) else YANDEX["wait"])
         text = YANDEX["text"](n) if callable(YANDEX["text"]) else YANDEX["text"]
         plain(writer, YANDEX["fail"] or 200, json.dumps({"result": text}).encode())
         await writer.drain()
@@ -227,6 +227,8 @@ async def direct(service, head, body, writer):
     VOICES["said"].append({"service": service, "path": head.split(" ")[1], "head": head, "body": body})
     if code := VOICES["fail"].get(service):
         return plain(writer, code, b'{"error":{"message":"no"}}')
+    if callable(VOICES.get("wait")):
+        await asyncio.sleep(VOICES["wait"](len(VOICES["said"])))
     writer.write(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: text/plain\r\n\r\n")
     pcm = tone(1000, freq=550) if service != "fish" else tone(1000, freq=550)[:24000] + tone(1000, freq=550)[24000:]
     pcm = bytes(VOICES.get("edges", 0) * 48) + pcm + bytes(VOICES.get("edges", 0) * 48)      # тишина по краям, как у Яндекса
