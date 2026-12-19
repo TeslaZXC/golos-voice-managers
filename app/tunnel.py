@@ -19,10 +19,10 @@ def auth() -> dict:
     return {"Authorization": "Bearer " + config.key_for("tunnel")}
 
 
-async def refresh():
+async def refresh(now=False):
     """Спрашивает баланс, денег за это не берут. Чаще раза в 20 секунд не нужно."""
     global _asked
-    if not config.key_for("tunnel") or time.monotonic() - _asked < 20:
+    if not config.key_for("tunnel") or not now and time.monotonic() - _asked < 20:
         return
     _asked = time.monotonic()
     try:

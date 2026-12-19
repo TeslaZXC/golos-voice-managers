@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from app import config, extract, profile, spend, store, stt
-from app.call import BLUR, CUT, ECHO, without_echo
+from app.call import BLUR, CUT, ECHO, NEARBY, without_echo
 from tests import fakes
 from tests.conftest import BASE
 from tests.test_app import last_call, put, run
@@ -116,6 +116,49 @@ def test_answer_after_echo_is_heard():
     fakes.YANDEX["text"] = by_turn("меня зовут анна компания зернотрейд", "пятнадцать тонн")
     run([(0.2, 1.0), (5.0, 5.9)], timeout=8)
     assert fakes.GEMINI["texts"] == [ECHO, "пятнадцать тонн"] and said() == ["пятнадцать тонн"]
+
+
+def far(monkeypatch, *spans, level=0.15):
+    """В эти секунды (от начала звонка) звук микрофона впятеро тише: говорит кто-то рядом."""
+    import numpy as np
+    from app.call import Call
+    old = Call.listen
+
+    async def listen(self, pcm):
+        t = self.rec.pos / 16000
+        if any(a <= t < b for a, b in spans):
+            pcm = (np.frombuffer(pcm, "<i2") * level).astype("<i2").tobytes()
+        return await old(self, pcm)
+    monkeypatch.setattr(Call, "listen", listen)
+
+
+def test_voice_in_the_background_does_not_stop_the_robot(monkeypatch):
+    """Клиент ответил, робот говорит, а рядом кто-то разговаривает: робот договаривает, чужие слова никуда не идут."""
+    fakes.YANDEX["text"] = by_turn("пшеница есть", "передай соль")
+    far(monkeypatch, (4.0, 5.5))
+    events, _ = run([(2.5, 3.2), (4.1, 5.1)], timeout=9)
+    m = last_call()["metrics"]
+    assert fakes.GEMINI["texts"] == ["пшеница есть"] and said() == ["пшеница есть"] and len(fakes.YANDEX["sent"]) == 1
+    assert not [e for e in events if e["type"] == "interrupted"] and m["background"] >= 1 and not any(x.get("cut") for x in last_call()["transcript"])
+    assert len([e for e in events if e["type"] == "note" and "Рядом с микрофоном" in e["text"]]) == 1
+
+
+@pytest.mark.parametrize("text,stops", [("здравствуйте", False), ("подождите я за рулём", True)])
+def test_quiet_voice_over_the_greeting_is_checked_by_words(monkeypatch, text, stops):
+    """Голоса клиента ещё не слышали: тихую речь сверяем по словам. Своё «здравствуйте» из динамика приветствие не обрывает."""
+    put(voice="gemini:Kore", greeting=HELLO)
+    fakes.YANDEX["text"] = text
+    far(monkeypatch, (0, 2))
+    events, _ = run([(0.2, 0.8)], timeout=5)
+    assert bool([e for e in events if e["type"] == "interrupted"]) == stops and said() == [text] * stops
+
+
+def test_quiet_answer_is_marked_for_gemini(monkeypatch):
+    """В тишине тихую реплику слышим, но предупреждаем робота, что это мог сказать кто-то другой."""
+    fakes.YANDEX["text"] = by_turn("пшеница есть", "где пульт")
+    far(monkeypatch, (6.0, 8.0), level=0.28)
+    run([(2.5, 3.2), (6.5, 7.2)], timeout=10)
+    assert fakes.GEMINI["texts"] == ["пшеница есть", NEARBY + " где пульт"]
 
 
 @pytest.mark.parametrize("slow,nods,want", [(1.2, True, 1), (1.2, False, 0), (0, True, 0)])

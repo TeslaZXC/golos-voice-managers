@@ -123,7 +123,7 @@ async def voiced(http: httpx.AsyncClient, voice: dict, text: str, kind, call_id,
             yield part
         return
     if not config.key_for(service):
-        raise CallError(f"Для этого голоса нужен ключ {services.NAMES[service]}. Вставьте его " + ("на странице «Голоса»." if service in services.SERVICES else "в файл .env."))
+        raise CallError(f"Для этого голоса нужен ключ {services.NAMES[service]}. Вставьте его в настройках, раздел «Ключи».")
     rid, whole, asked = spend.reserve(kind, voice, text, call_id), bytearray(), time.monotonic()
     url, headers, body = services.request(voice, spoken(text), before)
     gain, rest = GAINS.get(voice["id"]) or store.setting("gain:" + voice["id"]) or 1.0, b""

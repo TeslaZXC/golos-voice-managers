@@ -103,10 +103,11 @@ async def voices():
     ready, talk = {p: bool(config.key_for(p)) for p in config.KEY_NAMES}, gem.per_min()
     await asyncio.gather(*(look_up(s) for s in services.SERVICES if s != "yandex" and ready[s] and store.setting("voices:" + s) is None))
     out = [voice_card(v, ready, talk) for v in config.VOICE_BY_ID.values()]
-    return {"keys": ready, "voices": out, "services": [
+    return {"keys": ready, "nets": [{"id": k, "name": name, "about": about, "site": site, "ready": ready[k], "problem": asked.get(k, (0, ""))[1] if ready[k] else ""} for k, (name, about, site) in services.KEYS.items()],
+            "voices": out, "services": [
         {"id": s, **{k: x[k] for k in ("name", "site", "about")}, "key": config.KEY_NAMES[s], "ready": ready[s], "model": services.model(s),
-         "models": [{"id": i, "name": services.MODELS[i]["name"]} for i in x["models"]], "problem": asked.get(s, (0, ""))[1] if ready[s] else "", "by_site": s in config.site_keys(),
-         "per_min": min(services.per_min(i, spend.CHARS_PER_MIN) for i, v in services.MODELS.items() if v["service"] == s and (not x["models"] or i == services.model(s))),
+         "models": [{"id": i, "name": services.MODELS[i]["name"]} for i in x["models"]], "problem": asked.get(s, (0, ""))[1] if ready[s] else "",
+         "per_min": min(services.per_min(i, spend.CHARS_PER_MIN) for i in ([services.model(s)] if x["models"] else {v["model"] for v in config.VOICE_BY_ID.values() if v["provider"] == s})),
          "wait": next((w for i, v in services.MODELS.items() if v["service"] == s and (w := spend.wait(i)) is not None), None),
          "count": sum(v["provider"] == s for v in out)} for s, x in services.SERVICES.items()]}
 
@@ -123,28 +124,59 @@ async def service_model(sid: str, request: Request):
     return {}
 
 
+def key_or_404(sid: str) -> str:
+    if sid not in config.KEY_NAMES:
+        raise HTTPException(404, "Нет такого сервиса")
+    return sid
+
+
+def key_changed(sid: str):
+    """Новый ключ сразу в деле: приветствия и короткие фразы записываем, не дожидаясь звонка."""
+    asked.pop(sid, None)
+    if config.key_for(sid):
+        if sid == "tunnel":
+            background(tunnel.refresh(now=True))
+        for x in store.list_managers() if sid == "gemini" else ():
+            background(prepare(store.get_manager(x["id"])))
+
+
 @app.put("/api/services/{sid}/key")
 async def put_key(sid: str, request: Request):
-    """Ключ со страницы «Голоса». Проверяем его бесплатным запросом списка голосов и обратно никогда не отдаём."""
+    """Ключ из настроек. Проверяем его запросом, за который не берут денег, и обратно никогда не отдаём."""
     key = str((await body_of(request)).get("key") or "").strip()
+    old = config.site_keys().get(key_or_404(sid))
     if not re.fullmatch(r"[\x21-\x7e]{8,300}", key):
         raise HTTPException(422, "Это не похоже на ключ: в нём латинские буквы и цифры без пробелов")
-    old = config.site_keys().get(service_or_404(sid), "")
     config.set_site_key(sid, key)
-    asked.pop(sid, None)
     try:
-        return {"count": await services.fetch(sid)}
+        count, note = await services.check(sid), ""
     except services.Refused as e:
         config.set_site_key(sid, old)
-        raise HTTPException(409, f"{services.NAMES[sid]} не принял этот ключ. Скопируйте его ещё раз целиком.") from e
-    except CallError as e:      # сервис сейчас не отвечает: ключ оставляем, список спросим позже
-        asked[sid] = (time.monotonic(), str(e))
-        return {"count": 0}
+        raise HTTPException(409, f"{services.KEYS[sid][0]} не принял этот ключ. Скопируйте его ещё раз целиком.") from e
+    except CallError as e:      # сервис сейчас не отвечает: ключ оставляем, список голосов спросим позже
+        count, note = 0, str(e)
+    key_changed(sid)
+    if note and sid in services.SERVICES:
+        asked[sid] = (time.monotonic(), note)
+    return {"count": count, "note": note}
+
+
+@app.post("/api/services/{sid}/check")
+async def check_key(sid: str):
+    """Кнопка «Проверить»: работает ли ключ, который уже вставлен."""
+    if not config.key_for(key_or_404(sid)):
+        raise HTTPException(409, "Сначала вставьте ключ")
+    try:
+        await services.check(sid)
+    except CallError as e:
+        raise HTTPException(409, str(e)) from None
+    asked.pop(sid, None)
+    return {}
 
 
 @app.delete("/api/services/{sid}/key")
 def drop_key(sid: str):
-    config.set_site_key(service_or_404(sid), "")
+    config.set_site_key(key_or_404(sid), "")
     asked.pop(sid, None)
     return {}
 

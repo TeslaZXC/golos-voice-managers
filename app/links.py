@@ -15,7 +15,7 @@ def explain(text: str, code=None) -> str:
     if "location" in t:
         return "Gemini не работает из вашей страны. Нужен сервер или VPN в поддерживаемой стране."
     if "api key" in t or "api_key" in t or code in (401, 403):
-        return "Gemini не принял ключ. Проверьте строку GEMINI_API_KEY в файле .env."
+        return "Gemini не принял ключ. Вставьте его заново в настройках, раздел «Ключи»."
     if "quota" in t or "exhausted" in t or code == 429:
         return "Закончился лимит Gemini. Подождите или смените модель в настройках."
     if "not found" in t or "not supported" in t or code == 404:
@@ -25,7 +25,7 @@ def explain(text: str, code=None) -> str:
 
 def check_keys():
     if not config.key_for("gemini"):
-        raise CallError("Нет ключа Gemini. Вставьте его в файл .env после GEMINI_API_KEY= и нажмите ещё раз.")
+        raise CallError("Нет ключа Gemini. Вставьте его в настройках, раздел «Ключи», и нажмите ещё раз.")
 
 
 @asynccontextmanager

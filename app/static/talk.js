@@ -11,7 +11,7 @@ export class Talk {
     this.out.resume();
     // Эхоподавление заодно глушит речь поверх робота, поэтому в наушниках оно выключено
     this.mic = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: !headset, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+      audio: { echoCancellation: !headset, noiseSuppression: true, voiceIsolation: true, autoGainControl: true, channelCount: 1 } });      // voiceIsolation убирает чужие голоса там, где браузер это умеет
     if (this.over) return this.stop(); // трубку положили, пока браузер спрашивал разрешение
     const track = this.mic.getAudioTracks()[0];
     track.onmute = () => this.on({ type: "mic", ok: false });
@@ -117,7 +117,7 @@ export class Talk {
       this.waiting = true;
     }
     if (m.type === "nod") return this.nod(m.pcm, m.reply);
-    if (m.type === "echo") this.mic.getAudioTracks()[0].applyConstraints({ echoCancellation: true, noiseSuppression: true, autoGainControl: true }).catch(() => {});      // наушников на самом деле нет
+    if (m.type === "echo") this.mic.getAudioTracks()[0].applyConstraints({ echoCancellation: true, noiseSuppression: true, voiceIsolation: true, autoGainControl: true }).catch(() => {});      // наушников на самом деле нет
     this.on(m);
   }
 

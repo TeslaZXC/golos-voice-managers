@@ -1,6 +1,6 @@
 """Сервисы живых голосов: как их позвать, сколько стоят, какие у них русские голоса.
 
-Чтобы подключить сервис, достаточно вставить его ключ на странице «Голоса» или в .env. Голоса Fish Audio, Яндекса и ElevenLabs
+Чтобы подключить сервис, достаточно вставить его ключ в настройках, раздел «Ключи». Голоса Fish Audio, Яндекса и ElevenLabs
 видны сразу, у Cartesia и Inworld список приходит после ключа. Голос из своего аккаунта можно добавить по номеру.
 """
 import base64
@@ -11,9 +11,10 @@ import re
 import httpx
 
 from . import config, gem, store
-from .links import CallError
+from .links import CallError, explain
 
 RATE = 24000
+GEMINI_HTTP, YANDEX_STT = "https://generativelanguage.googleapis.com", "https://stt.api.cloud.yandex.net/speech/v1/stt:recognize"
 
 
 class Refused(CallError):
@@ -27,7 +28,7 @@ TIMEOUT = httpx.Timeout(15, connect=3)
 MODELS = {
     **{k: {"service": "tunnel", "name": v["name"], "rub": v["price"], "slow": True} for k, v in config.TUNNEL_MODELS.items()},
     "yandex-livetts": {"service": "yandex", "name": "Яндекс LiveTTS", "unit": (250, 0.25)},
-    "yandex-general": {"service": "yandex", "name": "Яндекс, обычные голоса", "unit": (250, 0.1626)},
+    "yandex-general": {"service": "yandex", "name": "Яндекс, свой голос", "unit": (250, 0.1626)},
     "s3-pro-free": {"service": "fish", "name": "Fish Audio S3 Pro, бесплатный", "usd": 0},
     "s3-pro": {"service": "fish", "name": "Fish Audio S3 Pro", "usd": 30},      # 15 $ за миллион байт, русская буква — два байта
     "sonic-3.6": {"service": "cartesia", "name": "Cartesia Sonic 3.6", "usd": 50},
@@ -53,6 +54,13 @@ SERVICES = {
                "site": "https://elevenlabs.io/app/settings/api-keys", "models": ["eleven_v4_turbo", "eleven_flash_v2_5"],
                "about": "Самый большой выбор голосов. Из России сервис закрыт: сервер ходит к нему через посредника, но аккаунт могут ограничить."}}
 NAMES = {"tunnel": "AITUNNEL", **{k: v["name"] for k, v in SERVICES.items()}}
+# Раздел «Ключи» в настройках: для чего нужен каждый ключ и где его взять
+KEYS = {"gemini": ("Google Gemini", "Ведёт разговор, заполняет карточку и говорит голосами Google. Без него звонки не работают", "https://aistudio.google.com/apikey"),
+        "yandex": (NAMES["yandex"], "Распознаёт речь клиента точнее и быстрее Gemini, говорит голосами LiveTTS", SERVICES["yandex"]["site"]),
+        "tunnel": (NAMES["tunnel"], "Голоса GPT и запасные сети распознавания, оплата в рублях", "https://aitunnel.ru"),
+        **{s: (NAMES[s], what, SERVICES[s]["site"]) for s, what in (
+            ("cartesia", "Живые голоса, 20 000 знаков в месяц бесплатно"), ("fish", "Живые голоса, есть бесплатная модель"),
+            ("inworld", "Живые голоса, до 70 минут бесплатно"), ("eleven", "Самый большой выбор голосов, оплата из России затруднена"))}}
 
 
 def owner(name: str) -> str:
@@ -62,10 +70,7 @@ def owner(name: str) -> str:
 
 LIVE = [("sofia", "София", "f", ["casual", "support"]), ("vera", "Вера", "f", ["casual", "support"]), ("irina", "Ирина", "f", ["sales", "support"]),
         ("vasily", "Василий", "m", ["sales", "support"]), ("sergey", "Сергей", "m", ["sales", "support"]), ("denis", "Денис", "m", ["casual", "sales"])]
-ROLES = {"casual": "разговорный тон", "support": "тон поддержки", "sales": "тон продаж", "friendly": "приветливый", "good": "доброжелательный", "strict": "деловой", "": "ровный"}
-CLASSIC = [("marina", "Марина", "f", "friendly"), ("dasha", "Даша", "f", "friendly"), ("lera", "Лера", "f", "friendly"), ("masha", "Маша", "f", "friendly"),
-           ("julia", "Юлия", "f", "strict"), ("jane", "Джейн", "f", "good"), ("alexander", "Александр", "m", "good"), ("kirill", "Кирилл", "m", "good"),
-           ("anton", "Антон", "m", "good"), ("ermil", "Ермил", "m", "good"), ("filipp", "Филипп", "m", "")]
+ROLES = {"casual": "разговорный тон", "support": "тон поддержки", "sales": "тон продаж"}
 _FISH = "https://platform.r2.fish.audio/tasks/"
 # Голоса, которые Fish Audio придумала сама. В общем списке у них много копий известных людей: для звонков это не годится
 FISH = [("b871e425b6c0442baa5cf73f6c336bbe", "Артём", "m", "чёткий, уверенный", "2026-08-25/4eab6b3b8a3845fc82191e47f887f9e2"),
@@ -92,8 +97,7 @@ def entry(service, voice, name, gender, note, **more) -> dict:
 
 
 BUILT = {
-    "yandex": [entry("yandex", f"{v}:{role}", name, g, ROLES[role], model="yandex-livetts", top=True) for v, name, g, roles in LIVE for role in roles]
-    + [entry("yandex", f"{v}:{role}", name, g, ROLES[role], model="yandex-general") for v, name, g, role in CLASSIC],
+    "yandex": [entry("yandex", f"{v}:{role}", name, g, ROLES[role], model="yandex-livetts", top=True) for v, name, g, roles in LIVE for role in roles],
     "fish": [entry("fish", v, name, g, note, link=_FISH + at + ".mp3") for v, name, g, note, at in FISH],
     "eleven": [v for v in config.VOICES if v["provider"] == "eleven"], "cartesia": [], "inworld": []}
 
@@ -233,7 +237,7 @@ def error(service: str, code: int, detail="") -> str:
     if code == 402 or "paid_plan" in detail or "subscription" in detail:
         return f"Этот голос {name} через API работает только на платном тарифе."
     if code == 401:
-        return f"{name} не принял ключ. " + ("Вставьте его заново на странице «Голоса»." if service in SERVICES else f"Проверьте строку {config.KEY_NAMES[service]} в файле .env.")
+        return f"{name} не принял ключ. " + "Вставьте его заново в настройках, раздел «Ключи»."
     if code == 403:
         return {"yandex": "Яндекс не пустил ключ: сервисному аккаунту нужна роль ai.speechkit-tts.user.",
                 "tunnel": "Ключу AITUNNEL не разрешена эта модель."}.get(service, f"{name} отказал ключу в доступе.")
@@ -242,6 +246,34 @@ def error(service: str, code: int, detail="") -> str:
     if code == 429:
         return f"{name} просит подождать: слишком много запросов."
     return f"{name} вернул ошибку {code}."
+
+
+# ---------- проверка ключа ----------
+async def check(service) -> int:
+    """Работает ли ключ. Спрашиваем то, за что не берут денег. Возвращает, сколько голосов он открыл."""
+    if service in ("cartesia", "fish", "inworld", "eleven"):
+        return await fetch(service)
+    key, proxy = config.key_for(service), config.env("GEMINI_PROXY") or None if service == "gemini" else None
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(15, connect=8), proxy=proxy) as http:
+            if service == "gemini":
+                r = await http.get(config.env("GEMINI_HTTP_URL", GEMINI_HTTP) + "/v1beta/models", params={"pageSize": 1}, headers={"x-goog-api-key": key})
+            elif service == "tunnel":
+                r = await http.get(base(service) + "/aitunnel/balance", headers={"Authorization": "Bearer " + key})
+            else:      # звука в запросе нет: верный ключ Яндекс узнаёт, а распознавать и брать деньги не за что
+                r = await http.post(config.env("YANDEX_STT_URL", YANDEX_STT), params={"lang": "ru-RU", "format": "lpcm", "sampleRateHertz": 16000}, headers={"Authorization": "Api-Key " + key})
+    except httpx.HTTPError:
+        raise CallError(f"Нет связи с {KEYS[service][0]}. Ключ проверится при первом звонке.") from None
+    detail = r.text[:400].lower()
+    if service == "gemini" and "location" in detail:
+        raise CallError(explain(detail))
+    if r.status_code in (401, 403) or service == "gemini" and r.status_code == 400:
+        if service == "yandex" and r.status_code == 403:
+            raise CallError("Ключ принят, но сервисному аккаунту нужна роль ai.speechkit-stt.user.")
+        raise Refused(f"{KEYS[service][0]} не принял ключ.")
+    if r.status_code == 429 or r.status_code >= 500:
+        raise CallError(f"{KEYS[service][0]} сейчас перегружен, проверьте ключ через минуту.")
+    return 0
 
 
 # ---------- голоса из аккаунта ----------

@@ -11,9 +11,9 @@ let sample = null, speaking = null;
 export const find = (id) => S.voices.find((v) => v.id === id);
 
 export async function loadVoices() {
-  ({ voices: S.voices, keys: S.keys, services: S.services } = await api("voices"));
+  ({ voices: S.voices, keys: S.keys, nets: S.nets, services: S.services } = await api("voices"));
   $("#keys").hidden = S.keys.gemini;
-  $("#keys").textContent = "Для разговора нужен ключ Gemini: вставьте его в файл .env после GEMINI_API_KEY= и сохраните. Слушать образцы можно уже сейчас.";
+  $("#keys").replaceChildren("Для разговора нужен ключ Gemini. ", el("a", { href: "#setup/keys", textContent: "Вставить ключ" }));
   services();
   list();
 }
@@ -78,18 +78,6 @@ function ownVoice(s) {
   };
   return el("details", {}, el("summary", { textContent: "Добавить голос из своего аккаунта" }), f);
 }
-// ключ вставляют прямо здесь: он остаётся на сервере и обратно на страницу не приходит
-function keyForm(s, work) {
-  const box = el("input", { type: "password", name: "key", required: true, maxLength: 300, autocomplete: "off", placeholder: "Вставьте ключ" }), go = el("button", { className: "small", textContent: "Подключить" });
-  box.setAttribute("aria-label", "Ключ " + s.name);
-  const f = el("form", { className: "put-key" }, box, go);
-  f.onsubmit = (e) => {
-    e.preventDefault();
-    go.disabled = true;
-    work(async () => { await api(`services/${s.id}/key`, "PUT", { key: box.value }); await loadVoices(); }).finally(() => { go.disabled = false; });
-  };
-  return f;
-}
 function service(s) {
   const problem = el("p", { className: "err", role: "status", textContent: s.problem });
   const work = async (job) => { problem.textContent = ""; try { await job(); } catch (e) { problem.textContent = e.message; } };
@@ -101,11 +89,9 @@ function service(s) {
     el("p", { textContent: s.about }),
     dots([["Минута речи робота", s.per_min ? (s.id === "yandex" ? "от " : "≈ ") + rub(s.per_min) : "0 ₽"], s.wait !== null && ["Первый звук через", sec(s.wait * 1000)], s.count > 0 && ["Голосов в списке", s.count],
       s.ready && s.models.length > 1 && ["Модель", model]].filter(Boolean)),
-    s.ready && !s.problem ? null : el("p", {}, "Ключ берут здесь: ", el("a", { href: s.site, target: "_blank", rel: "noopener", textContent: new URL(s.site).host })),
-    s.ready && !s.problem ? null : keyForm(s, work),
+    s.ready && !s.problem ? null : el("p", {}, el("a", { href: "#setup/keys", textContent: "Вставить ключ" })),
     problem,
-    s.ready && el("div", { className: "save" }, s.id !== "yandex" && btn("Обновить список голосов", () => work(async () => { await api(`services/${s.id}/refresh`, "POST"); await loadVoices(); }), "link"),
-      s.by_site && btn("Отключить", () => confirm(`Убрать ключ ${s.name} с сервера?`) && work(async () => { await api(`services/${s.id}/key`, "DELETE"); await loadVoices(); }), "link")),
+    s.ready && s.id !== "yandex" && el("div", { className: "save" }, btn("Обновить список голосов", () => work(async () => { await api(`services/${s.id}/refresh`, "POST"); await loadVoices(); }), "link")),
     s.ready && ownVoice(s));
 }
 function services() {
@@ -142,7 +128,7 @@ const hint = (p) => {
   const key = (S.services.find((s) => s.id === p) || {}).key;
   if (p !== "tunnel" && key && !S.keys[p]) return S.voices.some((v) => v.provider === p && v.listen === "clean") ? "Послушать можно уже сейчас, для разговора нужен ключ" : "Нужен ключ " + SHORT[p];
   if (p === "gemini") return perMin(p) + ". Отвечают быстрее остальных";
-  if (p === "tunnel") return S.keys.tunnel ? `${perMin(p)}. Образец записывается один раз за ${rub(S.voices.find((v) => v.provider === p)?.sample_rub || 0)}` : "Нужен ключ AITUNNEL в файле .env";
+  if (p === "tunnel") return S.keys.tunnel ? `${perMin(p)}. Образец записывается один раз за ${rub(S.voices.find((v) => v.provider === p)?.sample_rub || 0)}` : "Нужен ключ AITUNNEL";
   return perMin(p);
 };
 export function list() {
@@ -152,8 +138,7 @@ export function list() {
   const order = Object.keys(SHORT).sort((a, b) => (S.keys[b] ? 1 : 0) - (S.keys[a] ? 1 : 0));
   const groups = order.flatMap((p) => {
     const all = shown.filter((v) => v.provider === p), top = all.filter((v) => v.top), rest = all.filter((v) => !v.top);
-    const split = p === "yandex" || p === "eleven";
-    return split ? [[SHORT[p] + (p === "yandex" ? ": новые голоса LiveTTS" : ", отобранные"), hint(p), top], [SHORT[p] + (p === "yandex" ? ": классические" : ", остальные"), hint(p), rest]] : [[SHORT[p], hint(p), all]];
+    return p === "eleven" ? [[SHORT[p] + ", отобранные", hint(p), top], [SHORT[p] + ", остальные", hint(p), rest]] : [[SHORT[p], hint(p), all]];
   });
   $("#list").replaceChildren(...groups.filter((g) => g[2].length).map(([title, note, part]) => panel(el("h2", {}, title, el("small", { textContent: note })), el("div", { className: "rows" }, part.map(row)))));
   if (!shown.length) $("#list").append(el("p", { className: "empty", textContent: "Таких голосов нет, измените фильтр" }));
@@ -214,7 +199,7 @@ async function choose(id) {
 $("#engine").onclick = (e) => {
   const to = e.target.closest("button")?.dataset.v, gender = find(S.manager.voice)?.gender || "f";
   if (!to || to === (speaking || engineOf(S.manager.voice))) return;
-  if (to === "tunnel" && !paid.ready) return engine("Для голосов GPT вставьте ключ в файл .env после AITUNNEL_API_KEY=");
+  if (to === "tunnel" && !paid.ready) return engine("Для голосов GPT вставьте ключ AITUNNEL в настройках");
   const kept = localStorage[`voice-${to}-${gender}`], of = S.voices.filter((v) => v.provider === to && v.ready);
   choose(engineOf(S.manager.voice) === to ? S.manager.voice : find(kept) ? kept : START[to]?.[gender] || (of.find((v) => v.gender === gender) || of[0]).id);
 };
@@ -227,7 +212,7 @@ export function ears() {
   pick.replaceChildren(el("option", { value: "auto", textContent: "Автоматически" }), ...S.ears.map((e) => el("option", { value: e.id, textContent: earName(e) })), el("option", { value: "", textContent: "Только Gemini" }));
   pick.value = want;
   $("#ear-note").className = "hint";
-  $("#ear-note").textContent = want === "auto" && !best ? "Точное распознавание не подключено, слушает сам Gemini. Вставьте ключ Яндекса на странице «Голоса»"
+  $("#ear-note").textContent = want === "auto" && !best ? "Точное распознавание не подключено, слушает сам Gemini. Вставьте ключ Яндекса в настройках"
     : !x ? "Короткие фразы и числа Gemini иногда слышит неверно"
     : !x.ready ? `Ключа для «${x.name}» нет, пока слушает сам Gemini`
     : `${want === "auto" ? x.name + ": " : ""}${x.note}. ${x.price}`.replace(/^./, (c) => c.toUpperCase());

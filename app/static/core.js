@@ -7,7 +7,7 @@ export const el = (tag, props = {}, ...kids) => {
 };
 export const btn = (text, onclick, className = "small") => el("button", { type: "button", textContent: text, onclick, className });
 
-export const S = { m: localStorage.campaign || "default", manager: {}, managers: [], voices: [], services: [], keys: {}, ears: [], bestEar: "", talk: null, contact: null };
+export const S = { m: localStorage.campaign || "default", manager: {}, managers: [], voices: [], services: [], nets: [], keys: {}, ears: [], bestEar: "", talk: null, contact: null };
 
 export async function api(url, method = "GET", body) {
   const raw = body instanceof Blob;

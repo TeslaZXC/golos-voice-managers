@@ -1,16 +1,17 @@
 // Закладки, кампании, запуск
 import { $, el, api, withM, download, S } from "./core.js";
-import { initSetup, fill, dirty, catalogs, spot } from "./setup.js";
+import { initSetup, fill, dirty, catalogs, spot, jump } from "./setup.js";
 import { results, journal } from "./board.js";
 import { queue } from "./queue.js";
 import { spending } from "./spend.js";
 import { list, loadVoices, now_, stopSample } from "./voices.js";
+import { keys } from "./keys.js";
 import "./glass.js";
 import { quiet, watch } from "./notify.js";
 import { caller } from "./phone.js";
 
 // ---------- закладки ----------
-const PAGES = { people: queue, results, journal, setup: () => { catalogs(); spot(); }, talk: caller, voices: () => {}, spend: spending };
+const PAGES = { people: queue, results, journal, setup: (part) => { catalogs(); keys(); spot(); if (part) jump("s-keys"); }, talk: caller, voices: () => {}, spend: spending };
 function route() {
   const [name, arg] = location.hash.slice(1).split("/"), page = PAGES[name] ? name : "people";
   document.querySelectorAll("main > section").forEach((s) => { s.hidden = s.id !== "p-" + page; });
@@ -90,6 +91,7 @@ $("#drop").onclick = async () => {
 
 // ---------- запуск ----------
 addEventListener("hashchange", route);
+addEventListener("click", (e) => { const a = e.target.closest?.("main a, #keys a"); if (a && a.hash.includes("/") && a.hash === location.hash) route(); });      // второй раз на ту же ссылку
 addEventListener("focus", () => { if (!S.talk && location.hash === "#voices") loadVoices().catch(() => {}); }); // ключ могли только что вставить
 addEventListener("beforeunload", (e) => { if (S.talk || dirty) e.preventDefault(); });
 (async () => {

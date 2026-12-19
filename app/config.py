@@ -88,16 +88,16 @@ def env(name: str, default: str = "") -> str:
 
 
 def site_keys() -> dict:
-    """Ключи, которые вставили на странице «Голоса»."""
+    """Ключи из раздела «Ключи» в настройках. Пустая строка — ключ отключили, строку из .env тогда не берём."""
     try:
         return json.loads((DATA / "keys.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
 
 
-def set_site_key(provider: str, key: str):
-    """Пустой ключ убирает запись. Файл читает только сама программа."""
-    keys = {k: v for k, v in {**site_keys(), provider: key}.items() if v}
+def set_site_key(provider: str, key: str | None):
+    """Пустой ключ отключает сервис, None возвращает всё к строке из .env. Файл читает только сама программа."""
+    keys = {k: v for k, v in {**site_keys(), provider: key}.items() if v is not None}
     DATA.mkdir(parents=True, exist_ok=True)
     tmp = DATA / "keys.tmp"
     tmp.unlink(missing_ok=True)
@@ -107,8 +107,9 @@ def set_site_key(provider: str, key: str):
 
 
 def key_for(provider: str) -> str:
-    """Вставленный на странице ключ новее записанного в .env."""
-    return site_keys().get(provider) or env(KEY_NAMES[provider])
+    """Вставленный на сайте ключ новее записанного в .env."""
+    keys = site_keys()
+    return keys[provider] if provider in keys else env(KEY_NAMES[provider])
 
 
 def ear(m: dict) -> str:

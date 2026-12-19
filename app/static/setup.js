@@ -153,4 +153,5 @@ toc.onclick = (e) => {
 for (const type of ["wheel", "touchstart", "keydown", "pointerdown"]) addEventListener(type, (e) => { if (!toc.contains(e.target)) asked = null; }, { passive: true });
 addEventListener("scroll", spy, { passive: true });
 addEventListener("resize", () => { here = null; spy(); });
+export const jump = (id) => requestAnimationFrame(() => { const b = links.find((x) => x.dataset.go === id); asked = b; light(b); document.getElementById(id).scrollIntoView({ block: "start" }); });
 export const spot = () => { asked = here = null; for (const b of links) b.removeAttribute("aria-current"); requestAnimationFrame(spy); };

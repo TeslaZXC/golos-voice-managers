@@ -143,18 +143,39 @@ def test_key_from_the_page(tmp_path):
     assert httpx.put(api + "/cartesia/key", json={"key": "с пробелом и кириллицей"}).status_code == 422
     r = httpx.put(api + "/cartesia/key", json={"key": "wrong-key-1"})
     assert r.status_code == 409 and "не принял" in r.json()["detail"] and not config.key_for("cartesia")
-    assert httpx.put(api + "/cartesia/key", json={"key": " SECRET-PAGE \n"}).json() == {"count": 1} and config.key_for("cartesia") == "SECRET-PAGE"
+    assert httpx.put(api + "/cartesia/key", json={"key": " SECRET-PAGE \n"}).json() == {"count": 1, "note": ""} and config.key_for("cartesia") == "SECRET-PAGE"
     page = httpx.get(f"http://{BASE}/api/voices")
     s = next(s for s in page.json()["services"] if s["id"] == "cartesia")
-    assert s["ready"] and s["by_site"] and "SECRET" not in page.text
+    assert s["ready"] and "SECRET" not in page.text
     assert len(say("cartesia:c-1")) == 48000
     r = httpx.put(api + "/cartesia/key", json={"key": "wrong-key-2"})
     assert r.status_code == 409 and config.key_for("cartesia") == "SECRET-PAGE"      # неверный новый ключ не ломает рабочий
     assert httpx.delete(api + "/cartesia/key").status_code == 200 and not config.key_for("cartesia")
-    assert httpx.put(api + "/gemini/key", json={"key": "SECRET-12345"}).status_code == 404
+    assert httpx.put(api + "/нет/key", json={"key": "SECRET-12345"}).status_code == 404
 
 
-@pytest.mark.parametrize("code,service,words", [(401, "fish", "на странице «Голоса»"), (401, "tunnel", "AITUNNEL_API_KEY"), (402, "fish", "бесплатную модель"), (403, "yandex", "ai.speechkit-tts.user"),
+@pytest.mark.parametrize("net,good", [("gemini", "SECRET-G2"), ("tunnel", "SECRET-T2"), ("yandex", "SECRET-Y2")])
+def test_every_key_lives_in_settings(monkeypatch, net, good):
+    """Ключ вставляют на сайте: он проверяется бесплатно, важнее строки из .env и отключается совсем."""
+    api, card = f"http://{BASE}/api/services/{net}", lambda: next(x for x in httpx.get(f"http://{BASE}/api/voices").json()["nets"] if x["id"] == net)
+    monkeypatch.setenv(config.KEY_NAMES[net], "SECRET-OLD")
+    spent = len(store._run("SELECT * FROM spend"))
+    r = httpx.put(api + "/key", json={"key": "wrong-key-1"})
+    assert r.status_code == 409 and "не принял" in r.json()["detail"] and config.key_for(net) == "SECRET-OLD"
+    assert httpx.put(api + "/key", json={"key": good}).json() == {"count": 0, "note": ""} and config.key_for(net) == good
+    assert httpx.post(api + "/check").status_code == 200 and card()["ready"] and "SECRET" not in str(card())
+    assert httpx.delete(api + "/key").status_code == 200 and config.key_for(net) == "" and not card()["ready"]      # строка из .env сама не возвращается
+    assert httpx.post(api + "/check").status_code == 409 and len(store._run("SELECT * FROM spend")) == spent
+
+
+def test_removed_yandex_voices():
+    page = httpx.get(f"http://{BASE}/api/voices").json()
+    mine = [v for v in page["voices"] if v["provider"] == "yandex"]
+    assert len(mine) == 12 and {v["model"] for v in mine} == {"Яндекс LiveTTS"}
+    assert [x["id"] for x in page["nets"]] == ["gemini", "yandex", "tunnel", "cartesia", "fish", "inworld", "eleven"] and set(config.KEY_NAMES) == {x["id"] for x in page["nets"]}
+
+
+@pytest.mark.parametrize("code,service,words", [(401, "fish", "раздел «Ключи»"), (401, "tunnel", "раздел «Ключи»"), (402, "fish", "бесплатную модель"), (403, "yandex", "ai.speechkit-tts.user"),
                                                 (500, "cartesia", "ошибку 500"), (404, "inworld", "не нашёл")])
 def test_errors_in_plain_words(code, service, words):
     assert words in services.error(service, code)

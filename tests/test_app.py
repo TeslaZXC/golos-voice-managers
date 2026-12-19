@@ -73,7 +73,7 @@ def test_catalog_matches_files():
     data = httpx.get(f"http://{BASE}/api/voices").json()
     assert sum(v["provider"] == "gemini" for v in data["voices"]) == 30
     assert sum(v["provider"] == "eleven" for v in data["voices"]) == 59      # и голос из своего аккаунта
-    assert len({v["id"] for v in data["voices"]}) == len(data["voices"]) == 100 + 23 + 16      # Яндекс и Fish Audio видны до ключа
+    assert len({v["id"] for v in data["voices"]}) == len(data["voices"]) == 100 + 12 + 16      # Яндекс и Fish Audio видны до ключа
     assert [v["name"] for v in data["voices"] if v["provider"] == "tunnel"] == ["Корал", "Марин", "Нова", "Кедр", "Оникс", "Сейдж", "Шиммер", "Эш", "Верс", "Эхо", "Баллад"]
     for v in data["voices"]:
         if v["listen"] == "own":      # образец записывается по кнопке, он стоит денег

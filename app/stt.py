@@ -21,7 +21,7 @@ from .links import CallError
 
 log = logging.getLogger("stt")
 TIMEOUT = httpx.Timeout(6, connect=3)
-YANDEX = "https://stt.api.cloud.yandex.net/speech/v1/stt:recognize"
+YANDEX = services.YANDEX_STT
 QUICK = httpx.Timeout(2.5, connect=1.5)      # человек ждёт ответа: дольше этого слушать будет сам Gemini
 LONGEST = 24 * IN_RATE * 2      # Яндекс принимает до 30 секунд за раз
 # так модели «расшифровывают» тишину и шум: этого текста в обучающих роликах было слишком много

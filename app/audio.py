@@ -179,12 +179,18 @@ class Vad:
     # сколько кадров речи нужно, чтобы поверить: в тишине; пока робот думает над ответом; пока он говорит
     IDLE, PENDING, OVER = 3, 5, 8
     ASIDE = 4                   # короче этого — не слово, а обрывок звука
+    LONG_FAINT = 30             # тихая речь тянется дольше 1,2 с: отдаём её на проверку, не дожидаясь конца
+    BACKGROUND = 0.2            # во сколько раз тише голоса клиента звучит чужой разговор, который не считаем продолжением фразы
 
     def __init__(self, pause_ms: int):
         self.pause = pause_ms * IN_RATE // 1000
         self.speech = Speech()
-        self.before = deque(maxlen=50)    # звук до начала речи, чтобы не съесть первый слог
-        self.recent = deque(maxlen=12)
+        self.before = deque(maxlen=50)    # звук до начала речи, чтобы не съесть первый слог, и громкость каждого кадра
+        self.recent = deque(maxlen=12)    # громкость последних кадров: ноль — это не речь
+        self.voiced = []                  # громкость речи в идущей фразе
+        self.loud = 0.0                   # обычная громкость этой фразы, а после неё — прошлой
+        self.near = 0                     # сколько кадров в незаконченном отрезке сказаны громко, как говорит клиент
+        self.faint = False                # последний отрезок речи был тише, чем говорит клиент
         self.noise = deque(maxlen=100)
         self.rest = b""
         self.speaking = False
@@ -197,57 +203,72 @@ class Vad:
             return self.FLOOR
         return max(self.FLOOR, min(3 * sorted(self.noise)[len(self.noise) // 2], self.CEIL))
 
-    def feed(self, pcm: bytes, need=IDLE):
+    def feed(self, pcm: bytes, need=IDLE, gate=0.0):
         """Возвращает (началась, звук для отправки, закончилась, реплика в сторону).
 
         Реплика в сторону — короткое «угу» поверх робота: для перебивания мало, но и терять его нельзя.
+        gate — с какой громкости верим, что говорит клиент, а не кто-то рядом. Тихая речь фразу не начинает, но отдаётся
+        как реплика в сторону с пометкой faint.
         """
         started, sound, ended, aside = False, b"", False, b""
         self.rest += pcm
         while len(self.rest) >= self.FRAME:
             frame, self.rest = self.rest[:self.FRAME], self.rest[self.FRAME:]
-            a, b, c, d = self._frame(frame, need)
+            a, b, c, d = self._frame(frame, need, gate)
             started, sound, ended, aside = started or a, sound + b, ended or c, aside or d
         return started, sound, ended, aside
 
-    def _take(self):
-        sound = b"".join(list(self.before)[-(self.since + self.LEAD):])
+    def _take(self, gate=0.0):
+        back = self.since
+        if gate:      # до клиента мог говорить кто-то рядом: его слова к фразе не цепляем
+            levels = [x[1] for x in self.before][-back:]
+            back -= next((i for i, x in enumerate(levels) if x >= gate), 0)
+        sound = b"".join(x[0] for x in list(self.before)[-(back + self.LEAD):])
         self.before.clear()
         self._forget()
         return sound
 
     def _forget(self):
         self.recent.clear()
-        self.burst = self.hush = self.since = 0
+        self.burst = self.hush = self.since = self.near = 0
 
-    def _frame(self, pcm, need):
+    def _frame(self, pcm, need, gate):
         level, limit, p = rms(pcm), self.threshold(), self.speech(pcm)
         if self.speaking:
             n = len(pcm) // 2
             self.length += n
-            self.quiet = 0 if level > limit * 0.6 and p > 0.35 else self.quiet + n
+            if p > 0.35 and level > max(limit * 0.6, self.BACKGROUND * self.loud):
+                self.quiet = 0
+                self.voiced.append(level)
+                self.loud = float(np.median(self.voiced))
+            else:
+                self.quiet += n
             if self.quiet >= self.pause or self.length > self.MAX_PHRASE:
                 if self.length > self.MAX_PHRASE:
                     self.noise.extend([level] * 50)   # это не фраза, а постоянный шум
                 self.speaking = False
                 return False, pcm, True, b""
             return False, pcm, False, b""
-        self.before.append(pcm)
         voice = p > 0.5 and level > (max(limit, 0.012) if need >= self.OVER else limit)
-        self.recent.append(voice)
+        self.before.append((pcm, level if voice else 0.0))
+        self.recent.append(level if voice else 0.0)
         if p < 0.5 or not self.speech.net:
             self.noise.append(level)   # ровный шум поднимает порог сам, речь в паузах между фразами нет
         if voice:
-            self.burst, self.hush = self.burst + 1, 0
+            self.burst, self.hush, self.near = self.burst + 1, 0, self.near + (level >= gate)
         elif self.burst:
             self.hush += 1
         self.since += bool(self.burst)
-        window = list(self.recent)[-8:] if need < self.OVER else self.recent
-        if sum(window) >= need:
-            self.speaking, self.quiet, self.length = True, 0, 0
-            return True, self._take(), False, b""
-        if self.burst and self.hush >= 6:      # 240 мс тишины: отрезок закончился, а фразой не стал
+        heard = [x for x in (list(self.recent)[-8:] if need < self.OVER else self.recent) if x]
+        loud = float(np.median(heard)) if heard else 0.0
+        if len(heard) >= need and loud >= gate:
+            self.speaking, self.quiet, self.length, self.faint = True, 0, 0, False
+            self.voiced, self.loud = heard, loud
+            return True, self._take(gate), False, b""
+        if self.burst and (self.hush >= 6 or self.burst >= self.LONG_FAINT):      # 240 мс тишины: отрезок закончился, а фразой не стал
             if self.burst >= self.ASIDE:
+                levels = [x[1] for x in self.before if x[1]]
+                self.faint = bool(gate) and float(np.median(levels)) < gate
                 return False, b"", False, self._take()
             self._forget()
         return False, b"", False, b""

@@ -269,6 +269,11 @@ td audio{height:36px;width:240px;display:block}
 /* метка переезжает к разделу, который сейчас на экране */
 .index::before{content:"";position:absolute;left:12px;right:12px;top:0;height:var(--tall,0);border-radius:12px;background:var(--green);transform:translateY(var(--at,0));transition:transform .28s var(--ease),height .28s var(--ease)}
 .index button[aria-current]{color:var(--on-green);font-weight:600;background:none}
+.settings{display:grid;gap:20px;min-width:0}.settings>.panel{display:grid;gap:8px}#s-keys{margin:0;scroll-margin-top:32px}
+.key{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 24px;align-items:center;padding:16px 0;border-top:1px solid var(--hair)}.key:first-child{border-top:0}
+.key h3{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;margin:0;font:600 16px/24px var(--head)}.key h3 span{font:400 13px/18px var(--text)}.key h3 .ok{color:var(--green-ink);font-weight:600}
+.key p{margin:0;color:var(--dim);font-size:14px;line-height:20px}.key>.hint,.key>.put-key{grid-column:1/-1}.key .save{justify-content:flex-end}
+.put-key{grid-template-columns:minmax(0,1fr) auto auto;gap:8px 12px;align-items:center}
 #form{gap:20px}
 #form>.panel{display:grid;gap:16px}#form h2{margin:0;scroll-margin-top:32px}#form h3{margin:4px 0 -8px}#form h2+.hint{margin-top:-12px}#form .panel>:is(label,.two)+.hint{margin-top:-8px}
 .editor,.sub{display:grid;gap:10px;justify-items:start;width:100%}
@@ -352,7 +357,6 @@ summary{cursor:pointer}
 .svc h3{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin:0;font:600 16px/22px var(--head)}
 .svc h3 span{flex:none;font:400 13px/18px var(--text);color:var(--muted)}.svc.on h3 span{color:var(--green-ink);font-weight:600}
 .svc p{margin:0;color:var(--dim)}.svc .err{font-size:13px;line-height:18px}
-.svc .put-key{grid-template-columns:minmax(0,1fr) auto;gap:8px;margin:0}.svc .put-key input{height:36px}
 .svc .dots>div{min-height:32px}.svc select{height:34px;font-size:14px}
 .svc details form{gap:10px;margin-top:8px}.svc summary{cursor:pointer;color:var(--dim)}.svc form .two{gap:10px}
 .filters input{width:auto;flex:0 1 280px;border-radius:999px}
@@ -412,7 +416,7 @@ summary{cursor:pointer}
  .with-index{grid-template-columns:minmax(0,1fr);gap:16px}
  .index{order:0;z-index:3;top:8px;display:flex;gap:4px;padding:6px;border-radius:999px;overflow-x:auto;scrollbar-width:none;background:color-mix(in srgb,var(--solid) 82%,transparent)}
  .index::before{display:none}.index button{flex:none;border-radius:999px}.index button[aria-current]{background:var(--green)}
- #form h2{scroll-margin-top:88px}
+ #form h2,#s-keys{scroll-margin-top:88px}
  .deal-row{grid-template-columns:48px minmax(140px,1fr) minmax(0,1.4fr) minmax(160px,.9fr);gap:4px 16px}
  .rows{grid-template-columns:1fr}
  .hero{grid-template-columns:minmax(0,1fr)}
@@ -439,6 +443,7 @@ summary{cursor:pointer}
  main>section{gap:14px}.panel{padding:18px 16px;border-radius:22px}.flush{padding:6px}.hero{padding:22px 18px}
  .two,.three,.limits,.add,.line,#stages .line,#actions>fieldset>.line,.sub .line,#rules .line{grid-template-columns:minmax(0,1fr)}.line .check{height:auto}
  .half{max-width:none}
+ .key,.put-key{grid-template-columns:minmax(0,1fr)}.key{gap:12px}.key .save{justify-content:flex-start}.put-key .link{justify-self:start}
  .tiles{grid-template-columns:1fr 1fr}
  .board{flex-direction:column;overflow:visible}.stage{flex:none;min-height:0;min-width:0}
  .stage.slim{flex:none;min-height:0;padding:12px 18px;justify-items:start}

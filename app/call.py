@@ -17,6 +17,7 @@ import time
 import uuid
 from contextlib import AsyncExitStack
 from difflib import SequenceMatcher
+from statistics import median
 
 import httpx
 import websockets
@@ -45,6 +46,7 @@ SENTENCE = re.compile(r"^(.*?[.!?…]+[»\")]*)\s+", re.S)
 CUT = "[Тебя перебили, твоя прошлая фраза прозвучала не до конца.]"
 BLUR = "[Собеседник что-то сказал, но слов не разобрать. Коротко переспроси.]"
 NOISE = "[Это был посторонний шум, собеседник ничего не сказал. Продолжай.]"
+NEARBY = "[Эта реплика прозвучала заметно тише обычного: возможно, говорил не собеседник, а кто-то рядом с ним. Если она не по делу, не отвечай на неё и коротко вернись к своему вопросу.]"
 HELLO = re.compile(r"^\W*(?:алл?[её]|вы слышите|меня слышно|слышно меня)\b", re.I)      # на это отвечают словами, а не «угу»
 ECHO = "[Это было эхо твоего же голоса, собеседник ничего не сказал, а твоя фраза оборвалась. Коротко повтори последний вопрос.]"
 
@@ -96,6 +98,7 @@ class Turn:
     def __init__(self, prev=None, line=None):
         self.prev, self.next, self._line = prev, None, line
         self.raw, self.text, self.at, self.end, self.void = "", "", 0.0, 0.0, False
+        self.loud, self.far = 0.0, False      # громкость речи и похоже ли, что сказал кто-то рядом
         self.over, self.spoken, self.echo, self.level = False, "", False, 0.0      # заговорили поверх робота, что он тогда говорил, эхо ли это, громкость
         self.parts, self.pcm, self.cut, self.sent = [], b"", False, False      # для быстрого распознавания: куски текста, звук, перебил ли робота, ушло ли в Gemini
         if prev:
@@ -146,6 +149,9 @@ class Call:
     EARLY = IN_RATE * 4 // 25   # 160 мс тишины: фраза, похоже, кончилась, начинаем распознавать её, не дожидаясь конца паузы
     SEGMENT = 4 * IN_RATE * 2   # в длинном рассказе распознаём куски по ходу дела, чтобы в конце ждать только последний
     GUESSES = 2   # столько раз за фразу можно начать распознавать зря: это стоит денег
+    OVER, NEAR = 0.45, 0.3   # тише этой доли обычного голоса клиента — говорит кто-то рядом: поверх робота и в тишине. Сам клиент на записях не бывал тише 0,5
+    STRANGER = 0.06   # пока голос клиента не знаем, речь тише этой поверх робота сверяем по словам
+    TRUST = 6 * IN_RATE   # робот молчит дольше 6 с — слушаем любую речь: вдруг клиент отошёл от микрофона
     MUMBLE = 1.2 * IN_RATE * 2   # столько речи без единого слова — не шорох: человека надо переспросить
 
     def __init__(self, client, manager: dict, mid="default", contact: dict | None = None):
@@ -187,6 +193,7 @@ class Call:
         self.reached = None   # когда Gemini точно получил конец фразы
         self.aside_end, self.sent_at = 0, None      # когда доиграет «угу»; когда фраза ушла в Gemini, для замеров
         self.echoes, self.echo_level = 0, 0.0      # сколько раз робот услышал сам себя и как громко
+        self.levels = []      # как громко говорит клиент, по фразам
         self.born, self.trace = time.monotonic(), [] if config.env("APP_TRACE") else None
         self.buf, self.said = "", ""
         self.tts_queue, self.tts_task = asyncio.Queue(), None
@@ -652,20 +659,25 @@ class Call:
             pcm = bytes(len(pcm))      # робот уже слышал себя из динамика: пока он говорит, перебить его можно только громче эха
         waiting = self.generating or not self.voiced and time.monotonic() - self.phrase_end < self.JOIN
         need = Vad.OVER if self.rec.bot_playing else Vad.PENDING if waiting else Vad.IDLE
-        (started, sound, ended, aside), text = self.vad.feed(pcm, need), ""
+        (started, sound, ended, aside), text = self.vad.feed(pcm, need, self.gate(waiting)), ""
+        loud = self.vad.loud if ended else 0.0
+        if ended and not self.quick:
+            self.levels.append(loud)
         sound = sound and self.gain(sound)
         if self.quick and self.vad.speaking and self.open and not started:
             self.look_ahead()
         if self.m.get("nods") and self.open and self.held is None and not ended and self.vad.length > self.LONG and self.vad.quiet >= self.BREATH \
                 and self.rec.pos - self.nodded > self.NOD_EVERY and not self.rec.bot_playing and not self.generating:
             await self.nod()
-        if aside:
+        if aside and self.vad.faint:
+            await self.on_stranger(aside)
+        elif aside:
             started, sound, ended = await self.on_aside(aside)
         elif self.called and not self.vad.speaking:      # короткое слово оказалось не поддакиванием
             started, sound, ended, text = True, self.called, True, self.called_text
         self.called = b""
         if self.quick:
-            return await self.follow(started, sound, ended, text, level)
+            return await self.follow(started, sound, ended, text, level, loud)
         if started:
             again = not self.voiced and len(self.phrase) > 0 and time.monotonic() - self.phrase_end < self.JOIN
             if self.rec.bot_playing or self.generating:
@@ -702,6 +714,26 @@ class Call:
             if self.held_ended:
                 await self.phrase_stop()
 
+    def usual(self) -> float:
+        """Обычная громкость клиента. По одной-двум фразам судим осторожно: первое «алло» бывает громким."""
+        level = median(self.levels[-7:]) if self.levels else 0.0
+        return min(level, 0.12) if len(self.levels) < 3 else level
+
+    def gate(self, waiting) -> float:
+        """С какой громкости верим, что говорит сам клиент, а не телевизор или человек рядом."""
+        usual = self.usual()
+        if self.rec.bot_playing:
+            return self.OVER * usual if usual else self.STRANGER if self.ear else 0.0
+        return self.NEAR * usual if waiting or self.rec.pos - self.rec.bot_end < self.TRUST else 0.0
+
+    async def on_stranger(self, sound):
+        """Тихая речь: робот не замолкает. Клиента ещё не слышали — сверяем слова, вдруг это он и просто говорит тихо."""
+        if not self.levels:
+            return self.later(self.weigh(sound))
+        self.metrics["background"] = self.metrics.get("background", 0) + 1
+        if self.metrics["background"] == 1:
+            await self.event("note", text="Рядом с микрофоном кто-то говорит, робот на это не отвлекается.")
+
     async def nod(self, heard=""):
         """«Угу» на вдохе у клиента: не перебивает и очередь говорить не забирает. heard — отклик на эти слова перед ответом."""
         self.nodded = self.rec.pos
@@ -720,9 +752,9 @@ class Call:
         """Ответ ещё не готов, а человек уже договорил: коротко отзываемся, чтобы он не слушал тишину."""
         end = self.phrase_end
         await asyncio.sleep(max(0, end + self.RESPOND - time.monotonic()))
-        while self.vad.burst and self.phrase_end == end and not (self.open or self.pre or self.voiced) and time.monotonic() - end < 2 * self.RESPOND:
+        while self.vad.near and self.phrase_end == end and not (self.open or self.pre or self.voiced) and time.monotonic() - end < 2 * self.RESPOND:
             await asyncio.sleep(0.04)      # шорох или начало новой фразы: через мгновение станет ясно
-        if turn is self.turn and self.phrase_end == end and not (self.voiced or self.pre or self.open or self.vad.burst or self.rec.bot_playing or self.machine or self.closing_since):
+        if turn is self.turn and self.phrase_end == end and not (self.voiced or self.pre or self.open or self.vad.near or self.rec.bot_playing or self.machine or self.closing_since):
             try:
                 await self.nod(turn.whole)
             except Exception:      # трубку уже положили
@@ -746,7 +778,7 @@ class Call:
             text = await stt.hear(self.http, self.ear, sound, self.tag)
         except CallError:
             return
-        if self.echoes and not without_echo(text, self.own_words(), True):
+        if not without_echo(text, self.own_words(), True):      # робот услышал сам себя
             return
         if text and not stt.NOD.match(text) and not self.open and self.held is None and self.rec.bot_playing:
             self.called, self.called_text = sound, text
@@ -757,7 +789,7 @@ class Call:
         """Человек говорит, или его слова ещё не ушли в Gemini: ответ на прошлые уже не нужен."""
         return self.quick and (self.open or not self.turn.sent and self.hearing is not None and not self.hearing.done())
 
-    async def follow(self, started, sound, ended, text="", level=0.0):
+    async def follow(self, started, sound, ended, text="", level=0.0, loud=0.0):
         if started:
             await self.speech_begins()
         if sound:
@@ -765,6 +797,7 @@ class Call:
             self.phrase += sound
             self.turn.level = max(self.turn.level, level)
         if ended:
+            self.turn.loud, self.turn.far = loud, bool(loud) and loud < self.OVER * self.usual()
             self.speech_ends(text)
 
     async def speech_begins(self):
@@ -856,6 +889,9 @@ class Call:
         try:
             if turn.text and turn.spoken:
                 await self.drop_echo(turn)
+            if turn.text and turn.loud:
+                self.levels.append(turn.loud)
+                turn.loud = 0.0
             if turn.text:
                 self.check_machine(turn.whole)
                 await self.write_user(turn)
@@ -869,7 +905,7 @@ class Call:
             end = self.phrase_end
             good = [await self.fill(x) for x in turn.chain if not x.sent]
             hold = stt.unfinished(turn.whole) if turn.text else 0
-            while time.monotonic() - end < hold or self.vad.burst and time.monotonic() - end < hold + 0.3:
+            while time.monotonic() - end < hold or self.vad.near and time.monotonic() - end < hold + 0.3:
                 await asyncio.sleep(0.02)
             if turn is self.turn and not self.open:
                 await (self.tell(turn) if all(good) else self.tell_by_sound(turn))
@@ -906,13 +942,14 @@ class Call:
             self.swap()
             past = self.before()
         await self.before_answer()
-        notes = [past, self.news, CUT if turn.cut and words not in (BLUR, ECHO) else ""]
+        far = all(x.far for x in turn.chain if x.text)
+        notes = [past, self.news, NEARBY if far and words == turn.whole else "", CUT if turn.cut and words not in (BLUR, ECHO) else ""]
         for x in turn.chain:
             x.sent = True
         self.news, self.missed, self.voiced, self.heard = "", False, False, False
         self.drop = self.inflight      # остаток перебитого ответа выбрасываем, пока Gemini его не закроет
         await self.send({"realtimeInput": {"text": " ".join(filter(None, [*notes, words]))}})
-        if self.m.get("nods") and turn.text and not HELLO.match(turn.text):
+        if self.m.get("nods") and turn.text and not far and not HELLO.match(turn.text):
             self.later(self.respond(turn))
         self.sent_at = time.monotonic()
 

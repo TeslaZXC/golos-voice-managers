@@ -121,6 +121,15 @@ async def gemini(ws):
 
 async def eleven(reader, writer):
     head = (await reader.readuntil(b"\r\n\r\n")).decode()
+    where = head.split(" ")[1]
+    checked = where.startswith(("/v1beta/models?", "/aitunnel/balance")) or where.startswith("/yandexstt") and "content-length: 0" in head.lower()
+    if checked and "SECRET" not in head:      # проверка ключа; денег за неё не берут
+        plain(writer, 400 if "/v1beta" in where else 401, b'{"error":{"message":"API key not valid"}}')
+    elif checked and "balance" not in where:
+        plain(writer, 200 if "/v1beta" in where else 400, b"{}")
+    if checked and ("SECRET" not in head or "balance" not in where):
+        await writer.drain()
+        return writer.close()
     if "/aitunnel/balance" in head:
         out = json.dumps({"balance": TUNNEL["balance"]}).encode()
         writer.write(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n" % len(out) + out)

@@ -112,3 +112,33 @@ def test_ear_is_checked_and_ghosts_dropped():
     assert stt.GHOST.search("Субтитры сделал DimaTorzok") and stt.GHOST.search(" . ") and not stt.GHOST.search("Сорок тонн.")
     assert stt.NOD.match("Угу.") and stt.NOD.match("Да, да, понятно") and not stt.NOD.match("Да подождите")
     assert call.differs("100 руб.", "Пятнадцать тонн зерна") and not call.differs("Да, есть зерно.", "да есть зерно")
+
+
+def test_client_is_heard_over_a_voice_nearby(monkeypatch):
+    """Рядом говорят впятеро тише: фразу это не начинает, а громкий голос поверх того же разговора начинает."""
+    monkeypatch.setattr(audio, "_net", NET)
+    a = speech().astype(np.float32)
+    usual = float(np.median([audio.rms(f) for f in frames(a) if audio.rms(f) > 0.02]))
+    far = np.concatenate([a, a, a]) * 0.2
+    v, quiet = Vad(300), np.zeros(16000)
+    out = [v.feed(f, Vad.OVER, 0.45 * usual) for f in frames(np.concatenate([quiet, far, quiet]))]
+    assert not any(x[0] for x in out) and any(x[3] for x in out) and v.faint
+    both, at = far.copy(), len(a)
+    both[at:at + len(a)] += a
+    v = Vad(300)
+    out = [v.feed(f, Vad.OVER, 0.45 * usual) for f in frames(np.concatenate([quiet, both, quiet]))]
+    begin = [i for i, x in enumerate(out) if x[0]]
+    first = next(i for i, f in enumerate(frames(a)) if audio.rms(f) > 0.02)
+    assert begin and begin[0] - (16000 + at) // 640 - first <= 20      # перебивает так же быстро
+    assert len(next(x[1] for x in out if x[0])) <= (v.LEAD + 20) * Vad.FRAME      # чужие слова к фразе не прицепились
+
+
+def test_voice_nearby_does_not_hold_the_answer(monkeypatch):
+    """Клиент договорил, а рядом продолжают: фраза всё равно заканчивается."""
+    monkeypatch.setattr(audio, "_net", NET)
+    a = speech().astype(np.float32)
+    sound = np.concatenate([np.zeros(16000), a, *[a * 0.08] * 3])
+    v, usual = Vad(400), float(np.median([audio.rms(f) for f in frames(a) if audio.rms(f) > 0.02]))
+    out = [v.feed(f, Vad.IDLE, 0.3 * usual) for f in frames(sound)]
+    began, ended = ([i for i, x in enumerate(out) if x[k]] for k in (0, 2))
+    assert ended and len(began) == len(ended) and ended[-1] * 640 < 16000 + len(a) + 16000
