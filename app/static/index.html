@@ -96,6 +96,7 @@
       <aside id="toc" class="index glass" aria-label="Разделы кампании">
         <button type="button" data-go="s-who">Кто и как говорит</button>
         <button type="button" data-go="s-know">Что робот знает</button>
+        <button type="button" data-go="s-say">Произношение</button>
         <button type="button" data-go="s-cols">Что узнать</button>
         <button type="button" data-go="s-funnel">Воронка</button>
         <button type="button" data-go="s-rules">Правила</button>
@@ -148,6 +149,15 @@
         <h3>Справочники</h3>
         <p class="hint">Прайс, остатки, адреса складов. Робот ищет в них прямо во время звонка и отвечает только тем, что нашёл. Excel, CSV, JSON, MD или TXT до 2 МБ.</p>
         <div id="catalogs"></div>
+        </section>
+        <section class="panel glass">
+        <h2 id="s-say">Произношение и темп</h2>
+        <label class="half">Темп речи<select name="tempo"><option value="auto">Под собеседника</option><option value="slow">Медленнее</option><option value="normal">Обычный</option><option value="fast">Быстрее</option></select></label>
+        <p class="hint">«Под собеседника»: робот замечает, быстро или неторопливо говорит человек, и понемногу подстраивается. Если попросят говорить медленнее, он сбавит темп при любом выборе.</p>
+        <h3>Словарь произношения</h3>
+        <p class="hint">Названия, фамилии и сокращения, в которых голос ошибается. Ударную гласную пишите большой: озИмая. Ударение на первую букву покажите плюсом: +озеро. Звёздочка в конце слова значит «с любым окончанием»: озим*. В расшифровке слова остаются как были.</p>
+        <p id="say-note" class="hint" hidden></p>
+        <div id="say" class="editor"></div>
         </section>
         <section class="panel glass">
         <h2 id="s-cols">Что узнать</h2>
@@ -249,6 +259,7 @@
             <div class="fine">
               <div><label>Кто распознаёт речь<select id="ear"></select></label><p id="ear-note" class="hint" role="status"></p></div>
               <div><label>Фон, когда все молчат<select id="room"><option value="room">Комната</option><option value="office">Офис</option><option value="">Тишина</option></select></label><p id="room-note" class="hint" role="status"></p></div>
+              <label>Темп речи<select id="tempo"><option value="auto">Под собеседника</option><option value="slow">Медленнее</option><option value="normal">Обычный</option><option value="fast">Быстрее</option></select></label>
               <label class="check"><input id="nods" type="checkbox"> Робот говорит «угу» и «так», пока я рассказываю и пока готовится ответ</label>
               <label class="check"><input id="headset" type="checkbox"> Я в наушниках: так перебивать робота легче</label>
             </div>

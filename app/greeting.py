@@ -9,7 +9,7 @@ from difflib import SequenceMatcher
 
 import numpy as np
 
-from . import config, gem, links, services, speech
+from . import config, gem, lexicon, links, services, speech
 from .audio import OUT_RATE
 
 log = logging.getLogger("greeting")
@@ -19,7 +19,7 @@ KEEP = 300
 
 def path(m: dict):
     """Запись голосом Google. Записи остальных голосов хранит speech."""
-    parts = [m["voice"], m["greeting"].strip(), m["model"]]
+    parts = [m["voice"], m["greeting"].strip(), m["model"], *filter(None, [lexicon.guide(m["say"], m["greeting"])])]      # поправили произношение — записываем заново
     return config.DATA / "greetings" / (hashlib.sha256("\n".join(parts).encode()).hexdigest()[:32] + ".pcm")
 
 
@@ -46,7 +46,7 @@ async def speak(m: dict, how=HELLO):
     async with links.gemini(m["model"]) as ws:
         await ws.send(json.dumps({"setup": {
             "model": "models/" + m["model"], "generationConfig": links.voice_setup(voice),
-            "systemInstruction": {"parts": [{"text": how[0] + m["style"]}]},
+            "systemInstruction": {"parts": [{"text": how[0] + m["style"] + lexicon.guide(m["say"], text)}]},
             "outputAudioTranscription": {}}}, ensure_ascii=False))
         await asyncio.wait_for(ws.recv(), 12)
         await ws.send(json.dumps({"realtimeInput": {"text": how[1] + text}}, ensure_ascii=False))
@@ -77,7 +77,7 @@ async def stream(m: dict, call_id="", http=None, how=HELLO):
     if voice["provider"] != "gemini":
         own = http or services.client(voice["provider"])
         try:
-            async for pcm in speech.speak(own, voice, m["greeting"], "greeting", call_id):
+            async for pcm in speech.speak(own, voice, lexicon.apply(m["greeting"], m["say"]), "greeting", call_id):
                 yield pcm
         finally:
             if not http:
@@ -95,7 +95,9 @@ async def stream(m: dict, call_id="", http=None, how=HELLO):
         pcm += chunk
         if chunk:
             yield chunk
-    keep(file, bytes(pcm), said, m["greeting"].strip())
+    want = m["greeting"].strip()
+    sounds = lexicon.plain(lexicon.apply(want, m["say"]))      # словарное слово расшифровка может записать так, как оно звучит
+    keep(file, bytes(pcm), said, sounds if same_words(lexicon.plain(said), sounds) else want)
 
 
 def keep(file, pcm, said, want) -> bool:

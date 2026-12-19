@@ -60,4 +60,4 @@ def clean(monkeypatch):
     fakes.YANDEX.update(text="", sent=[], wait=0, fail=0)
     monkeypatch.setattr(audio, "_net", lambda: None)      # голос в тестах — тон, нейросеть его речью не считает; у неё свои тесты
     fakes.HEARD.update(text="", sent=0, wait=0)
-    store.save_manager({**config.DEFAULT_MANAGER, "ear": "", "names_f": "Анна", "names_m": "Алексей"})
+    store.save_manager({**config.DEFAULT_MANAGER, "ear": "", "tempo": "normal", "names_f": "Анна", "names_m": "Алексей"})

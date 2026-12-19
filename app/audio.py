@@ -51,6 +51,53 @@ def scaled(pcm: bytes, gain: float) -> bytes:
     return (x * 32767).astype("<i2").tobytes()
 
 
+class Stretch:
+    """Речь быстрее или медленнее, а высота голоса прежняя (WSOLA).
+
+    Звук режем на куски по 20 мс и кладём их с другим шагом. Каждый следующий кусок сдвигаем до 10 мс туда, где волна
+    продолжает предыдущий, поэтому стыков не слышно. Работает по мере прихода звука, придерживая последние 50 мс.
+    """
+    HOP, SEEK = OUT_RATE // 50, OUT_RATE // 100
+    UP = (0.5 - 0.5 * np.cos(np.pi * (np.arange(HOP) + 0.5) / HOP)).astype(np.float32)
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.x, self.last, self.at = np.zeros(0, np.float32), None, 0.0      # непроигранный звук; начало прошлого куска; где по темпу быть следующему
+
+    def __call__(self, pcm: bytes, speed=1.0) -> bytes:
+        if self.last is None and not len(self.x) and abs(speed - 1) < 0.02:
+            return pcm
+        self.x, out = np.concatenate([self.x, np.frombuffer(pcm, "<i2").astype(np.float32)]), []
+        if self.last is None and len(self.x) >= self.HOP:
+            out.append(self.x[:self.HOP])
+            self.last, self.at = 0, self.HOP * speed
+        while self.last is not None and max(int(self.at) + self.SEEK, self.last + self.HOP) + self.HOP <= len(self.x):
+            go_on = self.x[self.last + self.HOP:self.last + 2 * self.HOP]      # как прошлый кусок продолжался бы сам
+            low = max(0, int(self.at) - self.SEEK)
+            near = self.x[low:int(self.at) + self.SEEK + self.HOP]
+            power = np.concatenate([[0.0], np.cumsum(near.astype(np.float64) ** 2)])
+            match = np.correlate(near, go_on, "valid") / np.sqrt(power[self.HOP:] - power[:-self.HOP] + 1e3)
+            start = low + int(np.argmax(match))
+            out.append(go_on * (1 - self.UP) + self.x[start:start + self.HOP] * self.UP)
+            self.last, self.at = start, self.at + self.HOP * speed
+        if self.last:
+            done = min(self.last, max(0, int(self.at) - self.SEEK))
+            self.x, self.last, self.at = self.x[done:], self.last - done, self.at - done
+        return self._pcm(out)
+
+    def flush(self) -> bytes:
+        """Фраза кончилась: отдаёт то, что придержал."""
+        rest = self.x[self.last + self.HOP if self.last is not None else 0:]
+        self.reset()
+        return self._pcm([rest])
+
+    @staticmethod
+    def _pcm(parts) -> bytes:
+        return np.concatenate(parts).round().clip(-32768, 32767).astype("<i2").tobytes() if parts else b""
+
+
 class Gain:
     """Тихий микрофон подтягивает до обычной громкости, нормальный не трогает. Меняется медленно, чтобы голос не «дышал»."""
     GOAL, MOST = 0.07, 6

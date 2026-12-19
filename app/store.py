@@ -7,7 +7,7 @@ import time
 import uuid
 from datetime import datetime
 
-from . import config, profile
+from . import config, profile, tempo
 
 LIMITS = {"names_f": 400, "names_m": 400, "company": 120, "greeting": 600, "goal": 2000, "script": 8000,
           "knowledge": 20000, "objections": 8000, "style": 2000, "role": 120}
@@ -175,6 +175,8 @@ def check(patch: dict, old: dict) -> dict:
             raise ValueError("Такого распознавания нет в списке")
         elif key == "room" and value not in ("", "room", "office"):
             raise ValueError("Такого фона нет в списке")
+        elif key == "tempo" and value not in tempo.MODES:
+            raise ValueError("Такого темпа нет в списке")
         elif key == "nods" and not isinstance(value, bool):
             raise ValueError("Ожидалось да или нет")
         elif key in ("pause_ms", "silence_hangup_s"):

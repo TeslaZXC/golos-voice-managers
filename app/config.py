@@ -6,7 +6,7 @@ import random
 from datetime import datetime
 from pathlib import Path
 
-from . import profile
+from . import lexicon, profile
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = Path(os.environ.get("APP_DATA", ROOT / "data"))
@@ -163,6 +163,7 @@ DEFAULT_MANAGER = {
     "silence_hangup_s": 10,
     "ear": "auto",        # распознавание речи: auto — лучшее из подключённых, пусто — только Gemini
     "room": "room",       # что слышно в трубке, когда все молчат
+    "tempo": "auto",      # темп речи: auto — подстраивается под собеседника, дальше tempo.MODES
     "nods": True,         # «угу», пока клиент долго рассказывает и пока робот придумывает ответ
 }
 
@@ -188,10 +189,11 @@ RULES = """Ты — {robot_name}, {role} компании «{company}». Идё�
 
 МАНЕРА РЕЧИ
 {style}
-
+{sounds}
 ЖИВАЯ РЕЧЬ
 - Сначала в двух-трёх словах отзовись на то, что услышал, потом спрашивай. Каждый раз по-другому: не начинай два ответа подряд одинаково и не хвали каждую реплику.
 - Подстраивайся под собеседника. Торопится — говори короче. Рассказывает — не торопи и цепляйся за детали. Ответил сразу на несколько вопросов — не задавай их снова.
+- Просят говорить медленнее или не успевают за тобой — коротко извинись и скажи последнюю мысль ещё раз, проще. Темп речи сменится сам.
 - Повторяй за человеком только цифры и договорённости, а не всю фразу.
 - Цены и количество называй так, как говорят вслух: «пятнадцать двести за тонну», «сорок тонн».
 
@@ -263,5 +265,5 @@ def system_prompt(m: dict, contact: dict | None = None, history=(), catalogs=Fal
     gender = "мужском" if who["gender"] == "m" else "женском"
     return RULES.format_map(Safe({k: str(v).strip() or "—" for k, v in m.items()}, gender=gender, role=m.get("role", "").strip() or DEFAULT_MANAGER["role"], forks="\nРАЗВИЛКИ\n" + forks if forks else "",
                                 today=datetime.now(profile.tz_of(m["timezone"])).strftime("%d.%m.%Y, %H:%M"),
-                                collect=collect, person=person, contact=about, tools=tools, acks=acks, heard=BY_TEXT if by_text else "",
+                                collect=collect, sounds=lexicon.guide(m["say"]) if who["provider"] == "gemini" and m.get("say") else "", person=person, contact=about, tools=tools, acks=acks, heard=BY_TEXT if by_text else "",
                                 odd=ODD if any(usual(c) for c in m["columns"] + m.get("fields", [])) else ""))

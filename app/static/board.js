@@ -156,7 +156,7 @@ async function details(full, body) {
   $("#sheet-title").textContent = `${full.contact || "Пробный звонок"}, ${when(full.started)}`;
   if (c.has_audio) body.append(el("audio", { controls: true, preload: "none", src: "audio/call/" + c.id }));
   const slow = p90(c.metrics.latency_ms || []), full90 = p90(c.metrics.reply_ms || []), cost = (c.metrics.spent_rub || 0) + (c.metrics.gemini_rub || 0);
-  body.append(el("p", { className: "hint", textContent: [c.metrics.sim && "Имитация: этого звонка не было", c.reason, slow && (full90 ? `В 90% случаев робот отзывался быстрее ${sec(slow)}, отвечал по делу быстрее ${sec(full90)}` : "90% ответов быстрее " + sec(slow)), cost && `Стоимость ${cost.toLocaleString("ru", { maximumFractionDigits: 2 })} ₽`].filter(Boolean).join(". ") }));
+  body.append(el("p", { className: "hint", textContent: [c.metrics.sim && "Имитация: этого звонка не было", c.reason, slow && (full90 ? `В 90% случаев робот отзывался быстрее ${sec(slow)}, отвечал по делу быстрее ${sec(full90)}` : "90% ответов быстрее " + sec(slow)), c.metrics.tempo && c.metrics.tempo !== 1 && `Робот говорил на ${Math.round(Math.abs(1 - c.metrics.tempo) * 100)}% ${c.metrics.tempo < 1 ? "медленнее" : "быстрее"} обычного`, cost && `Стоимость ${cost.toLocaleString("ru", { maximumFractionDigits: 2 })} ₽`].filter(Boolean).join(". ") }));
   body.append(result, el("h3", { textContent: "Расшифровка" }),
     el("ol", { className: "lines counted" }, full.transcript.map((l) => lineNode(l, full.config.robot_name))));
   if (full.api_log.length) {

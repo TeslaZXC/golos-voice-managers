@@ -10,7 +10,7 @@ import re
 
 import httpx
 
-from . import config, gem, net, store
+from . import config, gem, lexicon, net, store
 from .links import CallError, explain
 
 RATE = 24000
@@ -172,6 +172,7 @@ def per_min(name: str, chars: int, phrase=60) -> float:
 def request(v: dict, text: str, before="") -> tuple:
     """Адрес, заголовки и тело запроса на озвучку."""
     service, key = v["provider"], config.key_for(v["provider"])
+    text = lexicon.for_service(service, text)
     if service == "tunnel":
         return (base(service) + "/audio/speech", {"Authorization": "Bearer " + key},
                 {"model": v["model"], "input": text, "voice": v["voice"], "response_format": "pcm"})

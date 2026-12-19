@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import actions, auth, catalog, config, dialer, draft, extract, gem, greeting, live, lively, profile, services, sheet, sim, speech, spend, store, stt, tunnel
+from . import actions, auth, catalog, config, dialer, draft, extract, gem, greeting, lexicon, live, lively, profile, services, sheet, sim, speech, spend, store, stt, tunnel
 from .call import Call
 from .links import CallError
 
@@ -387,6 +387,24 @@ async def try_action(request: Request, m: str = "default"):
         raise HTTPException(422, "Неверный формат")
     a = profile.check("actions", [data["action"]], manager_or_404(m)["actions"])[0]
     return await actions.attempt(a, {p["key"]: v for p, v in zip(a["params"], data.get("args") or [])}, "проба " + uuid.uuid4().hex)
+
+
+@app.post("/api/manager/say")
+async def try_word(request: Request, m: str = "default"):
+    """Кнопка «Послушать» в словаре произношения: слово голосом кампании. Записанное раньше второй раз не оплачиваем."""
+    man, data = manager_or_404(m), await body_of(request)
+    row = profile.check("say", [{k: str(data.get(k) or "") for k in ("word", "say")}], [])[0]
+    voice, text = config.voice(man["voice"]), row["word"].rstrip("*") + "."
+    try:
+        async with sampling:
+            if voice["provider"] == "gemini":
+                pcm = b"".join([p async for p in greeting.stream({**man, "say": [row], "greeting": text}, how=greeting.ASIDE)])
+            else:
+                async with services.client(voice["provider"]) as http:
+                    pcm = b"".join([p async for p in speech.speak(http, voice, lexicon.apply(text, [row]), "sample")])
+    except (CallError, TimeoutError) as e:
+        raise HTTPException(409, str(e) or "Голос не ответил, попробуйте ещё раз.") from None
+    return Response(speech.wav(speech.scaled(pcm, speech.gain_for(pcm))), media_type="audio/wav")
 
 
 # ---------- звонки и карточки ----------

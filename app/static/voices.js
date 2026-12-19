@@ -237,10 +237,11 @@ $("#ear").onchange = async (e) => {
 export function lively(problem) {
   $("#room").value = S.manager.room;
   $("#nods").checked = S.manager.nods;
+  $("#tempo").value = S.manager.tempo;
   $("#room-note").className = problem ? "hint err" : "hint";
   $("#room-note").textContent = problem || (S.talk ? "Сработает со следующего звонка" : S.manager.room ? "Тихий фон звучит между фразами, как в живой комнате" : "Между фразами будет полная тишина");
 }
-for (const [id, key] of [["#room", "value"], ["#nods", "checked"]]) {
+for (const [id, key] of [["#room", "value"], ["#tempo", "value"], ["#nods", "checked"]]) {
   $(id).onchange = async (e) => {
     const name = id.slice(1);
     try { await save({ [name]: e.target[key] }); form[name][key] = e.target[key]; lively(); } catch (err) { lively(err.message); }

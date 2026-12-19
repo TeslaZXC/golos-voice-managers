@@ -22,10 +22,11 @@ from statistics import median
 import httpx
 import websockets
 
-from . import actions, catalog, config, gem, greeting, links, lively, net, services, speech, spend, store, stt
-from .audio import IN_RATE, OUT_RATE, Gain, Recorder, Vad, rms
+from . import actions, catalog, config, gem, greeting, lexicon, links, lively, net, services, speech, spend, store, stt
+from .audio import IN_RATE, OUT_RATE, Gain, Recorder, Stretch, Vad, rms
 from .links import CallError
 from .numbers_ru import numbers
+from .tempo import Manner
 
 log = logging.getLogger("call")
 END_CALL = {"name": "end_call",
@@ -171,6 +172,7 @@ class Call:
         self.search = catalog.tool(mid)
         self.history = store.history(contact["id"]) if contact else []
         self.rec = Recorder()
+        self.manner, self.stretch, self.paced = Manner(manager.get("tempo", "auto")), Stretch(), 0.0      # темп речи; на какую фразу уже подстроились
         self.lines, self.cur = [], {"user": None, "bot": None}
         self.metrics = {"latency_ms": [], "barge_ms": [], "link_ms": [], "server_ms": []}
         self.generating = self.drop = False
@@ -213,6 +215,32 @@ class Call:
             await self.client.send_text(json.dumps({"type": type_, **data}, ensure_ascii=False))
 
     async def play(self, pcm: bytes):
+        """Звук робота в нужном темпе."""
+        if not self.voiced and self.paced != self.phrase_end:
+            self.paced = self.phrase_end
+            self.stretch.reset()
+            await self.match_pace()
+        if pcm := self.stretch(pcm, self.manner.speed):
+            await self.emit(pcm)
+
+    async def played(self):
+        """Фраза отдана целиком: досылаем хвостик, который придержал темп."""
+        if pcm := self.stretch.flush():
+            await self.emit(pcm)
+
+    async def match_pace(self):
+        """Ответ вот-вот зазвучит: подстраиваемся под то, как человек только что говорил."""
+        turn = self.turn
+        if not turn.whole:
+            return
+        told = self.manner.listen(turn.whole, b"".join(x.pcm for x in turn.chain) or bytes(self.phrase))
+        self.metrics["tempo"] = self.manner.speed
+        if self.manner.rate:
+            self.metrics["pace"] = self.manner.rate
+        if told:
+            await self.event("note", text=told, calm=True)
+
+    async def emit(self, pcm: bytes):
         if not self.voiced and self.aside_end > self.rec.pos:      # браузер начнёт ответ после «угу», запись тоже
             self.rec.bot_end = max(self.rec.bot_end, self.aside_end)
         self.rec.add_bot(pcm)
@@ -340,6 +368,7 @@ class Call:
         """Новая модель берёт разговор между фразами. Что было раньше, ей расскажет первая же реплика."""
         old, (self.gemini, self.model), self.next = self.gemini, self.next, None
         self.generating, self.spares, self.inflight, self.stopping, self.fresh = False, [[]], False, False, True
+        self.stretch.reset()
         self.later(old.close())
 
     def recap(self) -> str:
@@ -512,6 +541,7 @@ class Call:
             self.generating = self.inflight = True
             self.missed = self.missed or self.drop and self.listening
             self.heard = self.heard or self.quick and not self.drop
+        text = text and lexicon.plain(text)      # знаки ударения из подсказки в расшифровке не нужны
         if not self.drop:
             for p in parts:
                 if data := p.get("inlineData", {}).get("data"):
@@ -528,6 +558,8 @@ class Call:
                     await self.show_pre()
                 if self.dub:
                     self.speak(text)
+        if (sc.get("generationComplete") or sc.get("turnComplete")) and not self.dub and not self.drop:
+            await self.played()
         if (sc.get("generationComplete") or sc.get("turnComplete")) and self.dub and not self.drop:
             self.speak("", final=True)
             if self.fast:      # звук Google ещё «доигрывает», но его никто не слышит, а весь текст уже у нас
@@ -599,6 +631,7 @@ class Call:
         if pcm := lively.recorded(self.m, self.voice, text):
             self.pre = text
             await self.play(pcm)
+            await self.played()
             self.close_lines()
 
     async def system_line(self, name, answer, rid):
@@ -656,9 +689,10 @@ class Call:
         while self.rec.bot_end - self.rec.pos > self.AHEAD:
             await asyncio.sleep(0.05)
         try:
-            async with aclosing(speech.speak(self.pipe(), self.voice, text, "call", self.tag, self.said)) as sound:
+            async with aclosing(speech.speak(self.pipe(), self.voice, lexicon.apply(text, self.m["say"]), "call", self.tag, self.said)) as sound:
                 async for pcm in sound:
                     await self.play(pcm)
+            await self.played()
         except CallError as e:
             return await self.go_free(str(e))
         self.said = (self.said + " " + text)[-400:]
@@ -668,6 +702,7 @@ class Call:
         """Готовит озвучку: знакомится с сервером заранее и записывает короткие слова, с которых часто начинается ответ."""
         await net.warm(self.pipe(), services.base(self.voice["provider"]))
         for text in [*config.ACKS[self.voice["gender"]], *lively.phrases(self.m)]:
+            text = lexicon.apply(text, self.m["say"])
             if not speech.path(self.voice, text).is_file():
                 try:
                     async for _ in speech.speak(self.pipe(), self.voice, text, "greeting"):
@@ -714,6 +749,7 @@ class Call:
         """Дальше говорит голос Google. Начатый ответ повторяем им целиком, чтобы вопрос не потерялся."""
         try:
             await self.event("voice", text=why + " Дальше говорит голос Google.", engine="google")
+            await self.played()
             while part := next((s for s in self.spares if s), None):
                 await self.play(part.pop(0))
         finally:
@@ -727,6 +763,7 @@ class Call:
             self.tts_queue.get_nowait()
         self.buf = self.pre = ""
         self.spares = [[]]
+        self.stretch.reset()
         if self.tts_task:
             self.tts_task.cancel()
         if self.hello:
@@ -1215,6 +1252,7 @@ class Call:
         await self.play(first)
         async for pcm in rest:
             await self.play(pcm)
+        await self.played()
         self.close_lines()
 
     async def first_sound(self):

@@ -5,6 +5,8 @@ from datetime import date, datetime, timedelta, timezone
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
+from . import lexicon
+
 TYPES = ("text", "person", "number", "choice", "bool", "date", "datetime")
 OPS = ("empty", "filled", "eq", "ne", "gt", "lt", "contains")
 NEXT = ("complete", "retry", "callback_evening", "schedule_date", "manager_review")
@@ -30,6 +32,7 @@ DEFAULT = {
     "rules": [],
     "branches": [{"when": "Говорит, что решает другой человек", "then": "Спроси, как его зовут и когда ему удобно позвонить"},
                  {"when": "Не знает точное число или цену", "then": "Попроси назвать примерно и скажи, что точное уточнит менеджер"}],
+    "say": [],      # словарь произношения: как пишется и как произнести
     "webhook_url": "",
     "webhook_auth": "",
     "columns": [
@@ -157,6 +160,19 @@ def check(key, value, old):
         return url
     if key == "branches":
         return [{"when": _text(b, "when", 300, True), "then": _text(b, "then", 500, True)} for b in _list(value, 20, "Развилки")]
+    if key == "say":
+        out, seen = [], set()
+        for r in _list(value, 100, "Словарь произношения"):
+            word, say = " ".join(_text(r, "word", 60, True).split()), " ".join(_text(r, "say", 100, True).split())
+            if not re.search(r"\w", word) or "*" in word.rstrip("*") or word.endswith("**"):
+                raise ValueError(f"Слово «{word}» в словаре: звёздочка бывает только одна, в конце")
+            if not re.search(r"[а-яё]", say, re.I):
+                raise ValueError(f"Как произнести «{word}», напишите русскими буквами")
+            if lexicon.key(word) in seen:
+                raise ValueError(f"Слово «{word}» в словаре дважды")
+            seen.add(lexicon.key(word))
+            out.append({"word": word, "say": say})
+        return out
     if key == "rules":
         out = []
         for r in _list(value, 20, "Правила"):

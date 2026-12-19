@@ -102,7 +102,7 @@ input:hover,textarea:hover,select:hover{background:var(--well-hover)}
 input:focus,textarea:focus,select:focus{outline:2px solid var(--green-ink);outline-offset:-1px;border-color:transparent;background:var(--well-hover)}
 input,select{height:40px;padding-top:0;padding-bottom:0}
 option,optgroup{background:var(--solid);color:var(--ink)}
-input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:var(--green)}
+input[type=checkbox]{flex:none;width:18px;height:18px;margin:0;accent-color:var(--green)}
 input::placeholder,textarea::placeholder{color:var(--muted)}
 textarea{resize:vertical;line-height:1.5}
 form{display:grid;gap:16px}
@@ -298,6 +298,7 @@ fieldset input:not([type=checkbox]),fieldset select{background:var(--well-hover)
 .line{display:grid;grid-template-columns:2fr 1fr auto;gap:12px;align-items:end}
 #stages .line{grid-template-columns:2fr 1.3fr 1.2fr}#actions>fieldset>.line{grid-template-columns:1.5fr .7fr 2fr}.sub .line{grid-template-columns:1fr 1fr 1.4fr auto}
 #rules .line{grid-template-columns:1.2fr 1.2fr 1fr 1.4fr}
+#say>fieldset{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 20px;align-items:end}#say .line{grid-template-columns:1fr 1.2fr auto}#say .tools{height:40px;align-items:center}#say .err:empty{display:none}#say .err{grid-row:2;grid-column:1/-1}
 .line .check{height:40px}
 .tools{display:flex;gap:20px;color:var(--dim)}
 .stick{position:sticky;bottom:16px;z-index:2;padding:10px 10px 10px 24px;border-radius:999px;justify-self:end;flex-direction:row-reverse}
@@ -345,7 +346,7 @@ summary{cursor:pointer}
 #fine{padding-top:16px;border-top:1px solid var(--hair)}#fine summary{font-size:15px;line-height:20px;color:var(--dim)}#fine summary:hover{color:var(--ink)}
 .fine{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 24px;margin-top:16px}.fine .hint{margin-top:6px;font-size:13px;line-height:18px}
 .two>.check{align-self:end;min-height:40px}
-#voice-note{max-width:720px}
+#voice-note{max-width:720px}#voice-note.calm{background:var(--glass);color:var(--dim)}
 
 /* ---------- уведомления о звонках ---------- */
 #toasts{position:fixed;z-index:20;bottom:16px;right:16px;display:grid;gap:10px;width:min(360px,calc(100vw - 24px));pointer-events:none}
@@ -475,7 +476,8 @@ summary{cursor:pointer}
  .side{flex-wrap:wrap;gap:4px 16px;padding:6px 14px 12px 16px}.camp{display:contents}.camp span{margin-left:auto}.camp select{order:3;flex:1 0 100%;width:100%}
  h1{font-size:28px;line-height:34px}
  main>section{gap:14px}.panel{padding:18px 16px;border-radius:22px}.flush{padding:6px}.hero{padding:22px 18px}
- .two,.three,.limits,.add,.line,#stages .line,#actions>fieldset>.line,.sub .line,#rules .line{grid-template-columns:minmax(0,1fr)}.line .check{height:auto}
+ .two,.three,.limits,.add,.line,#stages .line,#actions>fieldset>.line,.sub .line,#rules .line{grid-template-columns:minmax(0,1fr)}
+ #say>fieldset{grid-template-columns:minmax(0,1fr)}#say .line{grid-area:1/1;grid-template-columns:1fr 1fr}#say .line>button{justify-self:start}#say .tools{grid-area:1/1;place-self:end;height:44px}.line .check{height:auto}
  .half{max-width:none}
  .key,.put-key{grid-template-columns:minmax(0,1fr)}.key{gap:12px}.key .save{justify-content:flex-start}.put-key .link{justify-self:start}
  .tiles{grid-template-columns:1fr 1fr}

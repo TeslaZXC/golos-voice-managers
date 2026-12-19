@@ -17,12 +17,12 @@ const tick = (row, key, text) => el("label", { className: "check" },
   el("input", { type: "checkbox", checked: !!row[key], onchange: (e) => { row[key] = e.target.checked; touch(); } }), text);
 
 let rows = {}, rules = null;      // rules — перерисовать правила: в них названия столбцов и этапов
-function editor(box, list, draw, blank, addText, after) {
+function editor(box, list, draw, blank, addText, after, ordered = true) {
   const move = (i, d) => { const [x] = list.splice(i, 1); list.splice(i + d, 0, x); touch(); render(); after?.(); };
   const render = () => {
     const sets = list.map((row, i) => el("fieldset", {}, draw(row, render), el("div", { className: "tools" },
-      i > 0 && btn("Выше", () => move(i, -1), "link"),
-      i < list.length - 1 && btn("Ниже", () => move(i, 1), "link"),
+      ordered && i > 0 && btn("Выше", () => move(i, -1), "link"),
+      ordered && i < list.length - 1 && btn("Ниже", () => move(i, 1), "link"),
       btn("Удалить", () => { list.splice(i, 1); touch(); render(); after?.(); }, "link"))));
     box.replaceChildren(...sets, btn(addText, () => { list.push(blank()); touch(); render(); after?.(); box.children[list.length - 1].querySelector("input,select")?.focus(); }));
   };
@@ -43,6 +43,25 @@ const drawStage = (s) => [
   field("Когда выбирать этот этап", input(s, "when", { maxLength: 400 })),
   tick(s, "items", "На этом этапе должна быть заполнена таблица")];
 const drawBranch = (b) => el("div", { className: "two" }, field("Если", input(b, "when", { maxLength: 300, required: true })), field("Тогда", input(b, "then", { maxLength: 500, required: true })));
+// словарь произношения: слово можно сразу послушать голосом кампании
+const DEAF = { fish: "Fish Audio", inworld: "Inworld", eleven: "ElevenLabs" };      // ударения в словах эти сервисы не понимают
+const drawSay = (r) => {
+  const problem = el("span", { className: "err", role: "status" });
+  const hear = btn("Послушать", async () => {
+    if (!r.word.trim() || !r.say.trim()) return problem.textContent = "Заполните оба поля";
+    hear.disabled = true;
+    problem.textContent = "";
+    try {
+      const a = await fetch("api/" + withM("manager/say"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(r) });
+      if (!a.ok) throw new Error((await a.json().catch(() => ({}))).detail || "Сервер не ответил");
+      const sound = new Audio(URL.createObjectURL(await a.blob()));
+      sound.onended = () => URL.revokeObjectURL(sound.src);
+      await sound.play();
+    } catch (e) { problem.textContent = e.message; }
+    hear.disabled = false;
+  });
+  return [el("div", { className: "line" }, field("Как пишется", input(r, "word", { maxLength: 60, required: true, placeholder: "КФХ" })), field("Как произнести", input(r, "say", { maxLength: 100, required: true, placeholder: "ка-эф-хА", autocapitalize: "off", spellcheck: false })), hear), problem];
+};
 // в правилах выбираем из того, что уже есть в кампании
 const named = (list) => Object.fromEntries(list.filter((x) => x.name.trim()).map((x) => [x.key, x.name]));
 const drawRule = (r, render) => {
@@ -87,12 +106,16 @@ function probe(a) {
 export function fill() {
   const m = S.manager;
   for (const f of form.elements) if (f.name) f.type === "checkbox" ? f.checked = m[f.name] : f.value = m[f.name];
-  rows = structuredClone({ columns: m.columns, fields: m.fields, stages: m.stages, rules: m.rules, actions: m.actions, branches: m.branches });
+  rows = structuredClone({ columns: m.columns, fields: m.fields, stages: m.stages, rules: m.rules, actions: m.actions, branches: m.branches, say: m.say });
   const blank = () => ({ key: id8(), name: "", type: "text", options: [], hint: "", required: false });
   editor($("#fields"), rows.fields, drawColumn, blank, "Добавить вопрос", () => rules());
   editor($("#columns"), rows.columns, drawColumn, blank, "Добавить столбец", () => rules());
   editor($("#stages"), rows.stages, drawStage, () => ({ key: id8(), name: "", when: "", action: "complete", refusal: "active", items: false }), "Добавить этап", () => rules());
   editor($("#branches"), rows.branches, drawBranch, () => ({ when: "", then: "" }), "Добавить развилку");
+  editor($("#say"), rows.say, drawSay, () => ({ word: "", say: "" }), "Добавить слово", null, false);
+  const deaf = DEAF[m.voice.split(":")[0]];
+  $("#say-note").hidden = !deaf;
+  $("#say-note").textContent = deaf ? `Сейчас говорит голос ${deaf}. Ударений он не понимает, поэтому пишите слово так, как оно звучит.` : "";
   rules = editor($("#rules"), rows.rules, drawRule, () => ({ field: rows.columns[0]?.key, op: "empty", value: "", stage: rows.stages[0]?.key }), "Добавить правило");
   editor($("#actions"), rows.actions, drawAction, () => ({ key: id8(), name: "", when: "", method: "POST", url: "", auth: "", enabled: true, params: [] }), "Добавить действие");
   dirty = false;
