@@ -5,7 +5,10 @@ import { rub } from "./spend.js";
 const player = $("#player"), form = $("#form");
 const engineOf = (id) => id.split(":")[0];
 const START = { tunnel: { f: "tunnel:gpt-4o-mini-tts:coral", m: "tunnel:gpt-4o-mini-tts:cedar" }, gemini: { f: "gemini:Kore", m: "gemini:Charon" } };
-const SHORT = { tunnel: "GPT", gemini: "Google", yandex: "Яндекс", fish: "Fish Audio", inworld: "Inworld", cartesia: "Cartesia", eleven: "ElevenLabs" };
+// порядок показа везде: сначала лучшие по звучанию, потом остальные
+const SHORT = { eleven: "ElevenLabs", cartesia: "Cartesia", yandex: "Яндекс", gemini: "Google", tunnel: "GPT", fish: "Fish Audio", inworld: "Inworld" };
+const BEST = ["eleven", "cartesia", "yandex"], place = Object.keys(SHORT);
+const medal = (p) => BEST.includes(p) && el("em", { className: "best", textContent: "Лучший" });
 let paid = {};   // есть ли ключ AITUNNEL и не кончился ли лимит
 let sample = null, speaking = null;
 export const find = (id) => S.voices.find((v) => v.id === id);
@@ -85,7 +88,7 @@ function service(s) {
     s.models.map((m) => el("option", { value: m.id, textContent: m.name.replace(s.name + " ", ""), selected: m.id === s.model })));
   model.setAttribute("aria-label", "Модель");
   return el("article", { className: "svc" + (s.ready ? " on" : "") },
-    el("h3", {}, s.name, el("span", { className: s.ready && s.problem ? "err" : "", textContent: s.ready ? s.problem ? "Ключ не подошёл" : "Подключён" : "Нужен ключ" })),
+    el("h3", {}, el("b", {}, s.name, medal(s.id)), el("span", { className: s.ready && s.problem ? "err" : "", textContent: s.ready ? s.problem ? "Ключ не подошёл" : "Подключён" : "Нужен ключ" })),
     el("p", { textContent: s.about }),
     dots([["Минута речи робота", s.per_min ? (s.id === "yandex" ? "от " : "≈ ") + rub(s.per_min) : "0 ₽"], s.wait !== null && ["Первый звук через", sec(s.wait * 1000)], s.count > 0 && ["Голосов в списке", s.count],
       s.ready && s.models.length > 1 && ["Модель", model]].filter(Boolean)),
@@ -95,7 +98,7 @@ function service(s) {
     s.ready && ownVoice(s));
 }
 function services() {
-  $("#services").replaceChildren(...S.services.map(service));
+  $("#services").replaceChildren(...[...S.services].sort((a, b) => place.indexOf(a.id) - place.indexOf(b.id)).map(service));
   const have = ["", ...Object.keys(SHORT).filter((p) => S.voices.some((v) => v.provider === p))];
   $("#sources").replaceChildren(...have.map((p) => {
     const b = el("button", { type: "button", textContent: p ? SHORT[p] : "Все", className: p === filter.provider ? "on" : "" });
@@ -134,13 +137,14 @@ const hint = (p) => {
 export function list() {
   const q = filter.text.toLowerCase();
   const shown = S.voices.filter((v) => (!filter.provider || v.provider === filter.provider) && (!filter.gender || v.gender === filter.gender) && (v.name + " " + v.note).toLowerCase().includes(q));
-  // сначала то, чем можно говорить, потом то, что ждёт ключа
-  const order = Object.keys(SHORT).sort((a, b) => (S.keys[b] ? 1 : 0) - (S.keys[a] ? 1 : 0));
-  const groups = order.flatMap((p) => {
-    const all = shown.filter((v) => v.provider === p), top = all.filter((v) => v.top), rest = all.filter((v) => !v.top);
-    return p === "eleven" ? [[SHORT[p] + ", отобранные", hint(p), top], [SHORT[p] + ", остальные", hint(p), rest]] : [[SHORT[p], hint(p), all]];
-  });
-  $("#list").replaceChildren(...groups.filter((g) => g[2].length).map(([title, note, part]) => panel(el("h2", {}, title, el("small", { textContent: note })), el("div", { className: "rows" }, part.map(row)))));
+  const of = (p) => shown.filter((v) => v.provider === p);
+  const group = (title, p, part, badge = medal(p)) => part.length > 0 && panel(el("h2", {}, title, badge, el("small", { textContent: hint(p) })), el("div", { className: "rows" }, part.map(row)));
+  const tier = (title, note, groups) => groups.some(Boolean) ? [el("h2", { className: "tier" }, title, el("small", { textContent: note })), ...groups.filter(Boolean)] : [];
+  // у ElevenLabs полсотни голосов сверх отобранных: они в самом низу, чтобы не заслонять Cartesia и Яндекс
+  $("#list").replaceChildren(
+    ...tier("Лучшие голоса", "Звучат живее остальных, начните с них", BEST.map((p) => group(SHORT[p], p, of(p).filter((v) => p !== "eleven" || v.top || v.own)))),
+    ...tier("Остальные голоса", "Тоже подходят для разговора", [...place.filter((p) => !BEST.includes(p)).map((p) => group(SHORT[p], p, of(p))),
+      group("ElevenLabs, ещё голоса", "eleven", of("eleven").filter((v) => !v.top && !v.own), null)]));
   if (!shown.length) $("#list").append(el("p", { className: "empty", textContent: "Таких голосов нет, измените фильтр" }));
   mark();
 }
