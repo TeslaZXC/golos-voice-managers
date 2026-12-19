@@ -178,6 +178,31 @@ systemctl enable --now voicebot
 Потом добавьте в nginx кусок из `deploy/nginx.conf` и выполните `nginx -t && systemctl reload nginx`.
 Обновление: `git pull` в `/opt/voicebot/app` и `systemctl restart voicebot`. Все данные лежат в `/opt/voicebot/data`, для копии достаточно этой папки.
 
+## Docker
+
+Нужен [Docker](https://docs.docker.com/get-started/get-docker/). В папке программы:
+
+```bash
+docker compose up -d --build
+```
+
+Откройте http://localhost:8080 и вставьте ключ Gemini в «Настройках», раздел «Ключи». Если рядом лежит `.env`, ключи и пароль возьмутся из него, но в сам образ он не попадает.
+
+| Что нужно | Команда |
+|---|---|
+| Посмотреть журнал | `docker compose logs -f` |
+| Обновить | `git pull`, потом `docker compose up -d --build` |
+| Остановить, данные останутся | `docker compose down` |
+| Сохранить копию данных | `docker compose cp app:/data ./copy` |
+| Занять другой порт | `PORT=9000 docker compose up -d` (в PowerShell сначала `$env:PORT=9000`) |
+
+Разговоры, записи и ключи лежат в томе `voice-data`. `docker compose down -v` стирает его вместе с ними.
+
+Если сборка не может скачать `python:3.12-slim`, значит, закрыт Docker Hub. Возьмите тот же образ с зеркала Google: `PYTHON_IMAGE=mirror.gcr.io/library/python:3.12-slim docker compose up -d --build`.
+Если страница открывается, а ключи «не проверяются», у контейнеров нет интернета. Так бывает из-за VPN на компьютере: выключите его и перезапустите Docker.
+
+Порт открыт только для этого компьютера. На сервере поставьте перед ним nginx с https (пример в `deploy/nginx.conf`), в `.env` впишите `APP_PASSWORD` и `APP_HOSTS` с адресом сайта. Если прокси для Gemini работает на самом сервере, в `GEMINI_PROXY` вместо `127.0.0.1` пишите `host.docker.internal`, и прокси должен принимать соединения от Docker.
+
 ## Наш сервер
 
 `bash deploy.sh` выкладывает код на www.dartyr.fun, `bash deploy.sh keys` ещё и ключи из `.env`. Данные на сервере при этом не меняются.

@@ -19,5 +19,6 @@ if __name__ == "__main__":
     port = int(os.environ.get("APP_PORT") or free_port())
     if not os.environ.get("APP_NO_BROWSER"):
         threading.Timer(2, webbrowser.open, [f"http://127.0.0.1:{port}/"]).start()
+    host = os.environ.get("APP_HOST") or "127.0.0.1"      # 0.0.0.0 нужен только внутри контейнера Docker
     print(f"Открывайте http://127.0.0.1:{port}/  Чтобы остановить, закройте это окно.")
-    uvicorn.run("app.main:app", host="127.0.0.1", port=port, log_level="warning", ws_per_message_deflate=False)
+    uvicorn.run("app.main:app", host=host, port=port, log_level="warning", ws_per_message_deflate=False)

@@ -1,0 +1,22 @@
+services:
+  app:
+    build:
+      context: .
+      network: host      # библиотеки качаются через сеть компьютера: так сборка работает и с VPN
+      args:
+        PYTHON_IMAGE: ${PYTHON_IMAGE:-python:3.12-slim}
+    image: voice-managers
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${PORT:-8080}:8080"      # только этот компьютер; наружу — через nginx с https
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - voice-data:/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    stop_grace_period: 15s
+
+volumes:
+  voice-data:

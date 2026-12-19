@@ -57,7 +57,8 @@ function kanban(list) {
     return n;
   };
   return el("div", { className: "board" }, [...stages, ...(lost.deals.length ? [lost] : [])].map((s) => {
-    const n = el("section", { className: "stage" + (s.deals.length ? "" : " slim") }, el("h3", {}, s.name, el("span", { textContent: s.deals.length })), s.deals.map(deal));
+    const n = el("section", { className: "stage" + (s.deals.length ? "" : " slim") }, el("h3", {}, s.name, el("span", { textContent: s.deals.length })), el("div", { className: "cards" }, s.deals.map(deal)));
+    n.dataset.stage = s.key || "-";
     if (s.key) {
       n.ondragover = (e) => { e.preventDefault(); n.classList.add("over"); };
       n.ondragleave = (e) => { if (!n.contains(e.relatedTarget)) n.classList.remove("over"); };
@@ -70,12 +71,14 @@ function kanban(list) {
 function sheet(list) {
   const cols = S.manager.columns, fields = S.manager.fields;
   const value = (v, c, more = {}) => el("td", { className: num(c) + (v ? "" : " none"), textContent: v ? human(c, v.value) : "—", title: v?.quote ? `«${v.quote}»` : "", ...more });
-  const rows = list.flatMap((r) => (r.items.length ? r.items : [null]).map((item, n, a) => el("tr", { className: n < a.length - 1 ? "same" : "" },
+  const rows = list.map((r) => el("tbody", { className: "deal-rows", onclick: (e) => { if (!e.target.closest("button") && !String(getSelection())) openCall(r.call_id); } }, (r.items.length ? r.items : [null]).map((item, n, a) => el("tr", { className: n < a.length - 1 ? "same" : "" },
     n ? null : el("td", { rowSpan: a.length }, toCall(r), dim(when(r.started) + (r.sim ? ", имитация" : ""))),
     cols.map((c) => value(item?.values[c.key], c)),
     n ? null : fields.map((c) => value(r.fields?.[c.key], c, { rowSpan: a.length })),
-    n ? null : el("td", { rowSpan: a.length }, r.stage_name || "Не определён", dim(ACTIONS[r.action] + (r.callback_at ? ", " + when(r.callback_at) : ""))))));
-  return table([th("Контакт"), ...cols.map((c) => th(c.name, num(c))), ...fields.map((c) => th(c.name, num(c))), th("Этап и действие")], rows);
+    n ? null : el("td", { rowSpan: a.length }, r.stage_name || "Не определён", dim(ACTIONS[r.action] + (r.callback_at ? ", " + when(r.callback_at) : "")))))));
+  const t = table([th("Контакт"), ...cols.map((c) => th(c.name, num(c))), ...fields.map((c) => th(c.name, num(c))), th("Этап и действие")], []);
+  $("tbody", t).replaceWith(...rows);      // у каждого разговора своя группа строк: под мышкой подсвечивается целиком
+  return t;
 }
 
 function refusals(list) {
@@ -104,7 +107,12 @@ export async function results() {
   sift.shown(list.length, base.length);
   if (!base.length) return box.replaceChildren(empty(off ? "Отказов нет. Номера тех, кто попросил не звонить, попадут сюда и больше не набираются." : "Разобранных разговоров пока нет. Сделайте пробный звонок или запустите обзвон."));
   if (!list.length) return box.replaceChildren(empty("По этим условиям ничего не нашлось"));
+  const was = $(".board", box), at = was && { x: was.scrollLeft, y: new Map([...was.children].map((n) => [n.dataset.stage, $(".cards", n).scrollTop])) };
   box.replaceChildren(...(off ? [panel(refusals(list))] : view === "list" ? byDay(list, (r) => r.started, brief) : [view === "board" ? kanban(list) : panel(sheet(list))]));
+  const board = at && $(".board", box);
+  if (!board) return;
+  board.scrollLeft = at.x;      // карточку перенесли или пришёл звонок: доска остаётся там, где её смотрели
+  for (const n of board.children) $(".cards", n).scrollTop = at.y.get(n.dataset.stage) || 0;
 }
 // воронка одной строкой: этапы по порядку, нажатие оставляет только его
 let stage = "";
