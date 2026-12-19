@@ -2,7 +2,7 @@
 import { $, el, api, when, fail, sec, many, table, th, dots, panel } from "./core.js";
 
 export const rub = (v, d = 2) => v.toLocaleString("ru", { minimumFractionDigits: d, maximumFractionDigits: d }) + " ₽";
-const KINDS = { live: "Разговоры", extract: "Разбор и чистовая расшифровка", call: "Голос в разговоре", greeting: "Приветствия", sample: "Образцы голосов", hear: "Распознавание речи" };
+const KINDS = { live: "Разговоры", extract: "Разбор и чистовая расшифровка", call: "Голос в разговоре", greeting: "Приветствия", sample: "Образцы голосов", hear: "Распознавание речи", draft: "Настройка кампаний" };
 const num = (text) => el("td", { className: "num", textContent: text });
 const day = (iso, opts) => new Date(iso + "T12:00").toLocaleDateString("ru", opts);
 const grid = (head, rows) => table(head.map((h) => th(h.replace(/^>/, ""), h[0] === ">" ? "num" : "")), rows);

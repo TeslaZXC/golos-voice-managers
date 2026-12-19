@@ -58,6 +58,9 @@ SCENES = [
               ("bot", "А примерно на какую цену рассчитываете?"), ("user", "Не скажу пока, пусть ваш менеджер звонит."), ("bot", "Хорошо, уточнит менеджер. Заберём сами или привезёте?"),
               ("user", "Забирайте сами."), ("bot", "Спасибо, менеджер вам позвонит. До свидания!")],
      "items": [{"culture": ("Кукуруза", "Кукуруза есть"), "volume": ("80", "восемьдесят тонн"), "delivery": ("Самовывоз", "Забирайте сами")}]}]
+MISSED = [{"status": "no_answer"}, {"status": "busy"}]
+# кто «снимает трубку» в кампаниях не про зерно
+PEOPLE = ["Ирина Соколова", "ООО Вектор", "Павел Андреев", "ИП Лаптева", "Мария Гусева", "ООО Новый город", "Сергей Белов", "Мастерская Линия", "Олег Тарасов", "ООО Северный берег"]
 REASONS = {"busy": "Занято", "no_answer": "Не ответил"}
 
 
@@ -77,12 +80,58 @@ def waiting(mid) -> list:
             and (c["id"].startswith(MARK) or not store.forbidden(c, m))]
 
 
+def own(mid) -> list:
+    """Разговоры, придуманные под эту кампанию. Если её этапы с тех пор поменяли, старые не подходят."""
+    stages = {s["key"] for s in store.get_manager(mid)["stages"]}
+    kept = [s for s in store.setting("scenes:" + mid) or [] if s["key"] in stages]
+    return kept if len(kept) >= 3 else []
+
+
+def kind(mid) -> str:
+    """Что разыгрывает стенд: own — придумано под кампанию, grain — закупка зерна, plain — общие разговоры."""
+    columns = {c["key"] for c in store.get_manager(mid)["columns"]}
+    return "own" if own(mid) else "grain" if {"culture", "volume", "price"} <= columns else "plain"
+
+
+def scenes(mid) -> list:
+    what = kind(mid)
+    if what == "grain":
+        return SCENES
+    talks = own(mid) if what == "own" else plain(store.get_manager(mid))
+    return [*talks[:1], MISSED[0], *talks[1:3], MISSED[1], *talks[3:]]
+
+
+def plain(m) -> list:
+    """Разговоры из самих настроек, без нейросети: вопросы — это столбцы, ответы — варианты и обычные числа."""
+    talk, cells = [("user", "Да, слушаю вас.")], []
+    for i, c in enumerate(m["columns"]):
+        low, high = c["low"], c["high"]
+        value, said = {"choice": lambda: (c["options"][i % len(c["options"])],) * 2, "bool": lambda: ("Да", "Да, конечно"),
+                       "number": lambda: (str(n := round(low + (high - low) / 3) if None not in (low, high) else max(10, round(low or 0)) if high is None else min(10, round(high))), f"Примерно {n}"),
+                       "text": lambda: (m["item_name"],) * 2 if i == 0 else ("", "")}.get(c["type"], lambda: ("", ""))()
+        if value:
+            talk += [("bot", f"{c['name']}: что записать?"), ("user", said + ".")]
+            cells.append({"key": c["key"], "value": value, "quote": said})
+    good = next((s for s in m["stages"] if s["items"]), None) or next((s for s in m["stages"] if s["refusal"] == "active" and s["action"] == "complete"), None)
+    out = [{"key": good["key"], "quote": "слушаю вас", "summary": "Ответил на вопросы.", "items": [{"values": cells}] if cells else [], "talk": [*talk, ("bot", "Спасибо, всё записано. До свидания!")]}] if good else []
+    for want, about in ((("action", "callback_evening"), "evening"), (("action", "schedule_date"), "later"), (("refusal", "refused_non_target"), "non_target"), (("refusal", "refused_do_not_call"), "stop")):
+        if s := next((s for s in m["stages"] if s[want[0]] == want[1]), None):
+            said, summary, bye = {"evening": ("Я сейчас занят, наберите вечером.", "Занят, просит набрать вечером.", "Хорошо, перезвоним вечером."),
+                                  "later": ("Сейчас не готов, звоните через месяц.", "Просит позвонить через месяц.", "Хорошо, позвоним через месяц."),
+                                  "non_target": ("Вы ошиблись, мне это не подходит.", "Предложение не подходит.", "Извините за беспокойство."),
+                                  "stop": ("Не интересно, больше мне не звоните.", "Попросил больше не звонить.", "Поняли, больше не побеспокоим.")}[about]
+            out.append({"key": s["key"], "quote": said, "summary": summary, "stop": about == "stop", "days": 30 if about == "later" else 0, "back": said, "talk": [("user", said), ("bot", bye + " До свидания!")]})
+    return out
+
+
 def prepare(mid):
     """Перед началом: прошлую законченную имитацию убираем, пустую очередь наполняем учебными номерами."""
     if seen(mid) and not waiting(mid):
         clear(mid)
     if not store.list_contacts(mid):
-        for i, name in enumerate(FARMS, 1):
+        talks = scenes(mid)
+        names = FARMS if talks is SCENES else [s.get("who") or PEOPLE[i % len(PEOPLE)] for i, s in enumerate(talks)]
+        for i, name in enumerate(names, 1):
             store._run("INSERT INTO contacts(id,manager_id,phone,name,note,tz,consent,next_at,refusal,created) VALUES(?,?,?,?,'Учебный номер','','не нужно',?,'active',?)",
                        (MARK + uuid.uuid4().hex, mid, f"+7000000{i:04}", name, time.time(), time.time() + i / 1000))
 
@@ -109,11 +158,11 @@ def clear(mid):
 
 
 def start(mid, contact) -> str:
-    people = seen(mid)
-    old = people.get(contact["id"]) or {"scene": len(people) % len(SCENES), **{k: contact[k] for k in KEPT}}
+    people, talks = seen(mid), scenes(mid)
+    old = people.get(contact["id"]) or {"scene": len(people) % len(talks), **{k: contact[k] for k in KEPT}}
     store.set_setting("sim:" + mid, {**people, contact["id"]: {**old, "at": time.time(), "done": False}})
     pid = live.new_card(mid, contact["phone"], contact)
-    live.CALLS[pid]["_task"] = asyncio.create_task(run(live.CALLS[pid], mid, contact, SCENES[old.get("scene", 0)]))
+    live.CALLS[pid]["_task"] = asyncio.create_task(run(live.CALLS[pid], mid, contact, talks[old.get("scene", 0) % len(talks)]))
     return pid
 
 
@@ -125,6 +174,11 @@ def done(mid, contact_id):
 
 def answer(m, scene, now) -> dict:
     """То, что прислала бы модель разбора. Этапы ищем по смыслу: в своей кампании ключи могут быть другими."""
+    if "key" in scene:      # разговор придуман под эту кампанию, ключи в нём уже её
+        quote = scene["quote"]
+        return {"stage": {"key": scene["key"], "quote": quote}, "summary": scene["summary"], "fields": scene.get("fields", []), "items": scene.get("items", []),
+                "do_not_call": {"asked": scene.get("stop", False), "quote": quote},
+                "callback": {"asked": True, "date": (now + timedelta(days=scene["days"])).date().isoformat() if scene.get("days") else "", "time": scene.get("time", ""), "quote": scene["back"]} if scene.get("back") else {}}
     about, quote = scene["about"], scene["stage"]
     want = {"goods": ("items", True), "evening": ("action", "callback_evening"), "later": ("action", "schedule_date"),
             "non_target": ("refusal", "refused_non_target"), "stop": ("refusal", "refused_do_not_call")}[about]

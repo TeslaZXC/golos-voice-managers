@@ -94,21 +94,21 @@ summary — одна-две фразы для менеджера, по-русс�
 {talk}"""
 
 
-async def ask(text: str, call_id="", sounds=(), schema=SCHEMA, models=(MODELS[0], *MODELS)) -> dict:
+async def ask(text: str, call_id="", sounds=(), schema=SCHEMA, models=(MODELS[0], *MODELS), kind="extract", wait=30) -> dict:
     """Спрашивает модели по очереди: первая быстрая, остальные на случай перегрузки. sounds — подписи и записи фраз."""
     base = config.env("GEMINI_HTTP_URL", GEMINI_URL)
     parts = [{"text": text}, *(p for about, wav in sounds for p in ({"text": about}, {"inlineData": {"mimeType": "audio/wav", "data": base64.b64encode(wav).decode()}}))]
     body = {"contents": [{"parts": parts}], "generationConfig": {"temperature": 0, "responseMimeType": "application/json", "responseSchema": schema}}
     problem = ""
-    async with httpx.AsyncClient(proxy=config.env("GEMINI_PROXY") or None, timeout=httpx.Timeout(30, connect=10)) as http:
+    async with httpx.AsyncClient(proxy=config.env("GEMINI_PROXY") or None, timeout=httpx.Timeout(wait, connect=10)) as http:
         for model in models:
             try:
                 r = await http.post(f"{base}/v1beta/models/{model}:generateContent", json=body,
                                     headers={"x-goog-api-key": config.key_for("gemini")})
                 if r.status_code == 429:
-                    gem.refused("extract", model)
+                    gem.refused(kind, model)
                 if r.status_code == 200:
-                    gem.record("extract", model, r.json().get("usageMetadata"), call_id)
+                    gem.record(kind, model, r.json().get("usageMetadata"), call_id)
                     return json.loads(r.json()["candidates"][0]["content"]["parts"][-1]["text"])
                 problem = f"ответ {r.status_code}"
             except (httpx.HTTPError, KeyError, IndexError, ValueError) as e:

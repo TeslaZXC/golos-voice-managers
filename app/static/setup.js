@@ -6,18 +6,19 @@ const TYPES = { text: "Текст", person: "Имя человека", number: "
 const METHODS = { GET: "GET", POST: "POST", PUT: "PUT", PATCH: "PATCH" };
 const OPS = { empty: "не узнали", filled: "узнали", eq: "равно", ne: "не равно", gt: "больше", lt: "меньше", contains: "содержит" };
 export let dirty = false;
+const id8 = () => "f" + Array.from(crypto.getRandomValues(new Uint8Array(4)), (x) => x.toString(16).padStart(2, "0")).join("");      // ключ строки, чтобы её сразу можно было выбрать в правилах
 const touch = () => { dirty = true; saved.textContent = "Есть несохранённые изменения"; saved.className = ""; };
 
 const field = (label, node) => el("label", {}, label, node);
 const input = (row, key, props = {}) => el("input", { value: row[key] ?? "", ...props, oninput: (e) => { row[key] = e.target.value; touch(); } });
 const pick = (row, key, options, after) => el("select", { onchange: (e) => { row[key] = e.target.value; touch(); after?.(); } },
-  Object.entries(options).map(([v, t]) => el("option", { value: v, textContent: t, selected: v === row[key] })));
+  [...(row[key] in options ? [] : [["", "Выберите"]]), ...Object.entries(options)].map(([v, t]) => el("option", { value: v, textContent: t, selected: v === (row[key] in options ? row[key] : "") })));
 const tick = (row, key, text) => el("label", { className: "check" },
   el("input", { type: "checkbox", checked: !!row[key], onchange: (e) => { row[key] = e.target.checked; touch(); } }), text);
 
-let rows = {};
+let rows = {}, rules = null;      // rules — перерисовать правила: в них названия столбцов и этапов
 function editor(box, list, draw, blank, addText, after) {
-  const move = (i, d) => { const [x] = list.splice(i, 1); list.splice(i + d, 0, x); touch(); render(); };
+  const move = (i, d) => { const [x] = list.splice(i, 1); list.splice(i + d, 0, x); touch(); render(); after?.(); };
   const render = () => {
     const sets = list.map((row, i) => el("fieldset", {}, draw(row, render), el("div", { className: "tools" },
       i > 0 && btn("Выше", () => move(i, -1), "link"),
@@ -41,34 +42,59 @@ const drawStage = (s) => [
   el("div", { className: "line" }, field("Этап", input(s, "name", { maxLength: 60 })), field("Что делать дальше", pick(s, "action", ACTIONS)), field("Отказ", pick(s, "refusal", REFUSALS))),
   field("Когда выбирать этот этап", input(s, "when", { maxLength: 400 })),
   tick(s, "items", "На этом этапе должна быть заполнена таблица")];
-// В правилах выбираем из того, что уже есть в кампании. Ключ новой строки появится после сохранения.
-const named = (list) => Object.fromEntries(list.filter((x) => x.key).map((x) => [x.key, x.name]));
+const drawBranch = (b) => el("div", { className: "two" }, field("Если", input(b, "when", { maxLength: 300, required: true })), field("Тогда", input(b, "then", { maxLength: 500, required: true })));
+// в правилах выбираем из того, что уже есть в кампании
+const named = (list) => Object.fromEntries(list.filter((x) => x.name.trim()).map((x) => [x.key, x.name]));
 const drawRule = (r, render) => {
   const bare = r.op === "empty" || r.op === "filled";
   return el("div", { className: "line" },
     field("Если", pick(r, "field", named([...rows.columns, ...rows.fields]))), field("Условие", pick(r, "op", OPS, render)),
     bare ? el("span") : field("Значение", input(r, "value", { maxLength: 100 })), field("Тогда этап", pick(r, "stage", named(rows.stages))));
 };
-const drawParam = (p) => el("div", { className: "line" }, field("Что передать", input(p, "name")), field("Подсказка", input(p, "hint")), tick(p, "required", "Обязательно"));
+const drawParam = (p) => el("div", { className: "line" }, field("Что передать", input(p, "name", { maxLength: 60 })), field("Имя в запросе", input(p, "key", { maxLength: 32, placeholder: "сделаем сами", spellcheck: false })), field("Подсказка", input(p, "hint", { maxLength: 200 })), tick(p, "required", "Обязательно"));
 const drawAction = (a) => {
   const params = el("div", { className: "sub" });
-  editor(params, a.params, drawParam, () => ({ name: "", hint: "", required: true }), "Добавить параметр");
+  editor(params, a.params, drawParam, () => ({ key: "", name: "", hint: "", required: true }), "Добавить параметр");
   return [tick(a, "enabled", "Включено"),
     el("div", { className: "line" }, field("Название", input(a, "name", { maxLength: 80 })), field("Метод", pick(a, "method", METHODS)), field("Адрес", input(a, "url", { placeholder: "https://…" }))),
     field("Когда вызывать", input(a, "when", { maxLength: 400 })),
-    field("Заголовок Authorization, если нужен", input(a, "auth", { autocomplete: "off" })), params];
+    field("Заголовок Authorization, если нужен", input(a, "auth", { autocomplete: "off" })), params, probe(a)];
 };
+// «Проверить запрос»: отправляет его так же, как робот в разговоре, даже если настройки ещё не сохранены
+function probe(a) {
+  const box = el("div", { className: "probe", hidden: true }), out = el("div", { role: "status" });
+  const go = async (b, values) => {
+    const real = !a.url.startsWith("demo://") && a.method !== "GET";
+    if (real && !confirm(`Запрос ${a.method} уйдёт в настоящую систему и может создать там запись. Отправить?`)) return;
+    b.disabled = true;
+    out.replaceChildren(el("p", { className: "hint", textContent: "Жду ответа…" }));
+    try {
+      const r = await api(withM("manager/action"), "POST", { action: a, args: values.map((i) => i.value) });
+      out.replaceChildren(el("p", { className: r.ok ? "ok" : "err", textContent: `${r.ok ? "Работает" : r.status === 409 ? "Занято, робот предложит другой вариант" : "Не получилось"}. Ответ ${r.status}, ${r.ms} мс` }),
+        el("pre", { textContent: JSON.stringify(r.answer, null, 1).slice(0, 2000) }));
+    } catch (e) { out.replaceChildren(el("p", { className: "err", textContent: e.message })); }
+    b.disabled = false;
+  };
+  return el("div", { className: "sub" }, btn("Проверить запрос", () => {
+    box.hidden = !box.hidden;
+    const values = a.params.map((p) => el("input", { maxLength: 500, placeholder: p.hint }));
+    out.replaceChildren();
+    box.replaceChildren(...a.params.map((p, i) => field(p.name || "Параметр", values[i])), btn("Отправить", (e) => go(e.target, values)), out);
+    if (!box.hidden && !values.length) go(box.querySelector("button"), values);
+  }), box);
+}
 
 export function fill() {
   const m = S.manager;
   for (const f of form.elements) if (f.name) f.type === "checkbox" ? f.checked = m[f.name] : f.value = m[f.name];
-  rows = structuredClone({ columns: m.columns, fields: m.fields, stages: m.stages, rules: m.rules, actions: m.actions });
-  const blank = () => ({ name: "", type: "text", options: [], hint: "", required: false });
-  editor($("#fields"), rows.fields, drawColumn, blank, "Добавить вопрос");
-  editor($("#columns"), rows.columns, drawColumn, blank, "Добавить столбец");
-  editor($("#stages"), rows.stages, drawStage, () => ({ name: "", when: "", action: "complete", refusal: "active", items: false }), "Добавить этап");
-  editor($("#rules"), rows.rules, drawRule, () => ({ field: rows.columns.find((c) => c.key)?.key, op: "empty", value: "", stage: rows.stages.find((s) => s.key)?.key }), "Добавить правило");
-  editor($("#actions"), rows.actions, drawAction, () => ({ name: "", when: "", method: "POST", url: "", auth: "", enabled: true, params: [] }), "Добавить действие");
+  rows = structuredClone({ columns: m.columns, fields: m.fields, stages: m.stages, rules: m.rules, actions: m.actions, branches: m.branches });
+  const blank = () => ({ key: id8(), name: "", type: "text", options: [], hint: "", required: false });
+  editor($("#fields"), rows.fields, drawColumn, blank, "Добавить вопрос", () => rules());
+  editor($("#columns"), rows.columns, drawColumn, blank, "Добавить столбец", () => rules());
+  editor($("#stages"), rows.stages, drawStage, () => ({ key: id8(), name: "", when: "", action: "complete", refusal: "active", items: false }), "Добавить этап", () => rules());
+  editor($("#branches"), rows.branches, drawBranch, () => ({ when: "", then: "" }), "Добавить развилку");
+  rules = editor($("#rules"), rows.rules, drawRule, () => ({ field: rows.columns[0]?.key, op: "empty", value: "", stage: rows.stages[0]?.key }), "Добавить правило");
+  editor($("#actions"), rows.actions, drawAction, () => ({ key: id8(), name: "", when: "", method: "POST", url: "", auth: "", enabled: true, params: [] }), "Добавить действие");
   dirty = false;
   saved.textContent = "";
 }
@@ -79,7 +105,7 @@ export async function catalogs() {
   let list;
   try { list = await api(withM("catalogs")); } catch (e) { return box.replaceChildren(el("p", { className: "err", textContent: e.message })); }
   const note = el("span", { className: "hint", role: "status" });
-  const load = el("input", { type: "file", multiple: true, accept: ".csv,.json,.md,.txt", onchange: async (e) => {
+  const load = el("input", { type: "file", multiple: true, accept: ".xlsx,.csv,.json,.md,.txt", onchange: async (e) => {
     const files = [...e.target.files], done = [];
     for (const f of files) {
       note.textContent = `Читаю ${f.name}…`;
@@ -114,6 +140,7 @@ export function initSetup(models, ears, after) {
   form.ear.replaceChildren(el("option", { value: "auto", textContent: "Автоматически" }), ...ears.map((x) => el("option", { value: x.id, textContent: x.name + (x.ready ? "" : " (нужен ключ)") })), el("option", { value: "", textContent: "Только Gemini" }));
   form.model.replaceChildren(...models.map((x) => el("option", { value: x, textContent: x })));
   form.addEventListener("input", (e) => { if (e.target.name) touch(); });
+  form.addEventListener("change", (e) => { if (e.target.closest("#fields,#columns,#stages")) rules(); });
   form.onsubmit = async (e) => {
     e.preventDefault();
     const patch = { ...rows };

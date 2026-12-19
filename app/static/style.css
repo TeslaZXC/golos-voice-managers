@@ -108,6 +108,11 @@ textarea{resize:vertical;line-height:1.5}
 form{display:grid;gap:16px}
 label{display:grid;gap:4px;font-size:14px;line-height:20px;color:var(--dim)}
 label input,label textarea,label select{font-size:15px;color:var(--ink)}
+.probe{display:grid;gap:10px;justify-items:start;width:100%;max-width:520px}.probe>label,.probe>div{width:100%}.probe p{margin:0;font-size:14px}
+pre{margin:8px 0 0;padding:12px 16px;max-height:240px;overflow:auto;border-radius:12px;background:var(--pick);font:12px/20px Consolas,"Cascadia Mono",ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+#new form{display:grid;gap:12px}#new-copy{margin-top:28px;padding-top:8px;border-top:1px solid var(--line)}#new-copy h3{margin:12px 0 -8px}#new-copy .save{align-items:end}#new-copy label{flex:1 1 240px;max-width:360px}#new-copy .small{height:40px}#new-note{margin-top:12px}#new-note:empty{display:none}
+#drafted ul{margin:0;padding-left:20px;display:grid;gap:4px;max-width:680px}
+#scenes{margin-top:12px}#scenes .link{margin-left:12px}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:16px}.three{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;align-items:end}
 .half{max-width:360px}
 .main,.small,.round{display:inline-flex;align-items:center;justify-content:center;white-space:nowrap;border-radius:999px;transition:background-color .16s var(--ease),transform .12s var(--ease),filter .16s var(--ease)}
@@ -281,7 +286,7 @@ fieldset{width:100%;min-width:0;margin:0;padding:14px 16px 10px;border:0;border-
 fieldset input:not([type=checkbox]),fieldset select{background:var(--well-hover)}
 .sub fieldset{background:var(--pick)}
 .line{display:grid;grid-template-columns:2fr 1fr auto;gap:12px;align-items:end}
-#stages .line{grid-template-columns:2fr 1.3fr 1.2fr}#actions>fieldset>.line{grid-template-columns:1.5fr .7fr 2fr}.sub .line{grid-template-columns:1fr 1.5fr auto}
+#stages .line{grid-template-columns:2fr 1.3fr 1.2fr}#actions>fieldset>.line{grid-template-columns:1.5fr .7fr 2fr}.sub .line{grid-template-columns:1fr 1fr 1.4fr auto}
 #rules .line{grid-template-columns:1.2fr 1.2fr 1fr 1.4fr}
 .line .check{height:40px}
 .tools{display:flex;gap:20px;color:var(--dim)}

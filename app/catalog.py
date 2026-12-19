@@ -1,6 +1,4 @@
 """Справочники кампании: прайсы, каталоги, регламенты. Робот ищет в них прямо во время звонка."""
-import csv
-import io
 import json
 import math
 import re
@@ -9,23 +7,14 @@ import uuid
 from collections import Counter
 from functools import lru_cache
 
-from . import store
+from . import sheet, store
 
 TOOL = "search_catalog"
 ROWS, BYTES, PER_CAMPAIGN = 5000, 2_000_000, 10
 
 
-def _text(raw: bytes) -> str:
-    try:
-        return raw.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        return raw.decode("cp1251", "replace")
-
-
-def _csv(text):
-    lines = text.splitlines()
-    sep = max(";,\t", key=lines[0].count)
-    head, *rows = [r for r in csv.reader(io.StringIO(text), delimiter=sep) if any(x.strip() for x in r)]
+def _table(raw):
+    head, *rows = [r for r in sheet.rows(raw) if any(x.strip() for x in r)]
     head = [h.strip() or f"Столбец {i}" for i, h in enumerate(head, 1)]
     return [{h: v.strip() for h, v in zip(head, r) if v.strip()} for r in rows]
 
@@ -56,11 +45,12 @@ def _prose(text):
 def read(name: str, raw: bytes) -> list:
     if len(raw) > BYTES:
         raise ValueError("Файл больше 2 МБ. Оставьте в нём главное")
-    text, kind = _text(raw).replace("\r\n", "\n").strip(), name.lower().rpartition(".")[2]
-    if not text or re.search(r"[\x00-\x08]", text):
-        raise ValueError("Файл пустой или это не текст. Подойдут CSV, JSON, MD и TXT")
+    text, kind = sheet.decode(raw).replace("\r\n", "\n").strip(), name.lower().rpartition(".")[2]
+    book = raw[:4] == b"PK\x03\x04" or kind in ("xls", "xlsx")
+    if not text or not book and re.search(r"[\x00-\x08]", text):
+        raise ValueError("Файл пустой или это не текст. Подойдут Excel, CSV, JSON, MD и TXT")
     try:
-        rows = {"csv": _csv, "json": _json}.get(kind, _prose)(text)
+        rows = _table(text.encode() if kind == "csv" and not book else raw) if book or kind == "csv" else _json(text) if kind == "json" else _prose(text)
     except json.JSONDecodeError as e:
         raise ValueError(f"Ошибка в JSON, строка {e.lineno}") from None
     rows = [r for r in rows if r]

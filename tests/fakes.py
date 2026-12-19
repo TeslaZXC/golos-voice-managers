@@ -12,7 +12,7 @@ TUNNEL = {"said": [], "balance": 500.0, "fail": 0, "pending": False}
 VOICES = {"said": [], "fail": {}, "lists": 0}      # прямые сервисы голосов: что просили озвучить и какой ошибкой ответить
 HEARD = {"text": "", "sent": 0, "wait": 0}      # второе распознавание: что оно ответит
 YANDEX = {"text": "", "sent": [], "wait": 0, "fail": 0}      # быстрое распознавание: размеры присланных кусков, задержка и код ошибки
-EXTRACT = {"answer": {}, "fail": 0, "prompts": [], "lines": [], "proofs": []}
+EXTRACT = {"answer": {}, "by": {}, "fail": 0, "prompts": [], "lines": [], "proofs": []}
 ANSWERS = ["Понял, пшеница. Какой объём в тоннах?", "Записал, сорок тонн. По какой цене?", "Спасибо, всё записал. До свидания!"]
 
 
@@ -174,7 +174,8 @@ async def eleven(reader, writer):
             await writer.drain()
             return writer.close()
         EXTRACT["prompts"].append(body["contents"][0]["parts"][0]["text"])
-        answer = {"candidates": [{"content": {"parts": [{"text": json.dumps(EXTRACT["answer"])}]}}]}
+        said = next((a for words, a in EXTRACT["by"].items() if words in EXTRACT["prompts"][-1]), EXTRACT["answer"])      # by — свой ответ по словам в запросе
+        answer = {"candidates": [{"content": {"parts": [{"text": json.dumps(said)}]}}]}
         out = json.dumps(answer if not EXTRACT["fail"] else {"error": {}}).encode()
         code = b"503 X" if EXTRACT["fail"] else b"200 OK"
         EXTRACT["fail"] = max(0, EXTRACT["fail"] - 1)

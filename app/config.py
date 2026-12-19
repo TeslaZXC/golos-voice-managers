@@ -139,6 +139,7 @@ DEFAULT_MANAGER = {
     "names_f": "Анна, Мария, Елена, Ольга, Дарья",      # имя робота выбирается само: список — по полу голоса
     "names_m": "Алексей, Дмитрий, Сергей, Андрей, Михаил",
     "company": "ЗерноТрейд",
+    "role": "телефонный менеджер",
     "voice": "gemini:Charon",
     "model": MODELS[0],
     "greeting": "Здравствуйте! Меня зовут {имя}, компания «ЗерноТрейд», мы закупаем зерно. "
@@ -165,7 +166,7 @@ DEFAULT_MANAGER = {
     "nods": True,         # «угу», пока клиент долго рассказывает и пока робот придумывает ответ
 }
 
-RULES = """Ты — {robot_name}, телефонный менеджер компании «{company}». Идёт живой телефонный разговор на русском языке. Сегодня {today}.
+RULES = """Ты — {robot_name}, {role} компании «{company}». Идёт живой телефонный разговор на русском языке. Сегодня {today}.
 
 НАЧАЛО РАЗГОВОРА
 Человек снял трубку, и ты только что произнёс: «{greeting}» Не здоровайся и не представляйся второй раз, сразу отвечай на его слова.
@@ -175,7 +176,7 @@ RULES = """Ты — {robot_name}, телефонный менеджер комп
 
 ПЛАН РАЗГОВОРА
 {script}
-
+{forks}
 ЧТО НУЖНО УЗНАТЬ ПО КАЖДОЙ ПОЗИЦИИ ({item_name})
 {collect}
 
@@ -250,6 +251,7 @@ def system_prompt(m: dict, contact: dict | None = None, history=(), catalogs=Fal
     if catalogs:
         tools += ("\nСПРАВОЧНИКИ\nНа вопросы о ценах, наличии и условиях сначала вызови search_catalog и отвечай только тем, что нашлось. "
                   "Не нашлось — скажи, что уточнит менеджер.\n")
+    forks = "".join(f"- Если так: {b['when']}. Тогда: {b['then']}.\n" for b in m.get("branches", []))
     who = voice(m["voice"])
     short = ACKS[who["gender"]] if who["provider"] == "tunnel" else []
     acks = ("\n- Каждый ответ, кроме прощания, начинай с одного короткого слова отдельным предложением, строго одного из этих: "
@@ -259,7 +261,7 @@ def system_prompt(m: dict, contact: dict | None = None, history=(), catalogs=Fal
         def __missing__(self, key):
             return ""
     gender = "мужском" if who["gender"] == "m" else "женском"
-    return RULES.format_map(Safe({k: str(v).strip() or "—" for k, v in m.items()}, gender=gender,
+    return RULES.format_map(Safe({k: str(v).strip() or "—" for k, v in m.items()}, gender=gender, role=m.get("role", "").strip() or DEFAULT_MANAGER["role"], forks="\nРАЗВИЛКИ\n" + forks if forks else "",
                                 today=datetime.now(profile.tz_of(m["timezone"])).strftime("%d.%m.%Y, %H:%M"),
                                 collect=collect, person=person, contact=about, tools=tools, acks=acks, heard=BY_TEXT if by_text else "",
                                 odd=ODD if any(usual(c) for c in m["columns"] + m.get("fields", [])) else ""))

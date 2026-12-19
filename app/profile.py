@@ -28,6 +28,8 @@ DEFAULT = {
     "fields": [column("person", "С кем говорили", "person", hint="Имя и должность, если представились"),
                column("decides", "Решает о продаже", "bool", hint="Сам ли он принимает решение о продаже")],
     "rules": [],
+    "branches": [{"when": "Говорит, что решает другой человек", "then": "Спроси, как его зовут и когда ему удобно позвонить"},
+                 {"when": "Не знает точное число или цену", "then": "Попроси назвать примерно и скажи, что точное уточнит менеджер"}],
     "webhook_url": "",
     "webhook_auth": "",
     "columns": [
@@ -101,6 +103,24 @@ def _key(d, used):
     return key
 
 
+LATIN = dict(zip("абвгдеёжзийклмнопрстуфхцчшщъыьэюя", "a b v g d e e zh z i y k l m n o p r s t u f h ts ch sh sch  y  e yu ya".split(" ")))
+
+
+def _param(p, used):
+    """Имя параметра в запросе. Если его не вписали, делаем из названия: «День визита» → den_vizita."""
+    key = _text(p, "key", 60)
+    if key and not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,31}", key):
+        raise ValueError(f"Имя в запросе «{key}»: нужны латинские буквы, цифры и _, первой буква")
+    if not key:
+        name = re.sub(r"[^a-z0-9]+", "_", "".join(LATIN.get(ch, ch) for ch in str(p.get("name") or "").lower())).strip("_")[:28].strip("_")
+        base = name if name[:1].isalpha() else "p_" + name if name else "p"
+        key = next(k for k in (base, *(f"{base}_{i}" for i in range(2, 99))) if k not in used)
+    if key in used:
+        raise ValueError(f"Два параметра с именем «{key}»")
+    used.add(key)
+    return key
+
+
 def _list(value, limit, name):
     if not isinstance(value, list) or len(value) > limit or not all(isinstance(x, dict) for x in value):
         raise ValueError(f"{name}: не больше {limit} строк")
@@ -135,6 +155,8 @@ def check(key, value, old):
         if url and (urlsplit(url).scheme not in ("https", "demo") or not urlsplit(url).netloc):
             raise ValueError("Адрес для итогов должен начинаться с https://")
         return url
+    if key == "branches":
+        return [{"when": _text(b, "when", 300, True), "then": _text(b, "then", 500, True)} for b in _list(value, 20, "Развилки")]
     if key == "rules":
         out = []
         for r in _list(value, 20, "Правила"):
@@ -190,7 +212,7 @@ def check(key, value, old):
             params_used: set = set()
             out.append({"key": k, "name": _text(a, "name", 80, True), "enabled": bool(a.get("enabled")),
                         "method": method, "url": url, "auth": auth, "when": _text(a, "when", 400), "params": [
-                            {"key": _key(p, params_used), "name": _text(p, "name", 60, True),
+                            {"key": _param(p, params_used), "name": _text(p, "name", 60, True),
                              "hint": _text(p, "hint", 200), "required": bool(p.get("required"))}
                             for p in _list(a.get("params") or [], 15, "Параметры")]})
         return out

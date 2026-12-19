@@ -6,6 +6,7 @@ import json
 import logging
 import re
 import time
+import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime
 from urllib.parse import urlsplit
@@ -15,7 +16,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import auth, catalog, config, dialer, extract, gem, greeting, live, lively, profile, services, sim, speech, spend, store, stt, tunnel
+from . import actions, auth, catalog, config, dialer, draft, extract, gem, greeting, live, lively, profile, services, sheet, sim, speech, spend, store, stt, tunnel
 from .call import Call
 from .links import CallError
 
@@ -311,6 +312,15 @@ async def new_manager(request: Request, m: str = "default"):
     return {"id": store.copy_manager(m, (await body_of(request)).get("title", ""))}
 
 
+@app.post("/api/managers/draft")
+async def manager_from_words(request: Request, m: str = "default"):
+    """Кампания по описанию словами. Голос, паузу и расписание берём у открытой кампании."""
+    made = await draft.build(str((await body_of(request)).get("text") or ""), manager_or_404(m))
+    background(prepare(store.get_manager(made["id"])))
+    background(draft.rehearse_quietly(made["id"]))
+    return made
+
+
 @app.get("/api/managers/file")
 def manager_file(m: str = "default"):
     """Настройки и справочники кампании одним файлом, без ключей."""
@@ -343,6 +353,16 @@ async def put_manager(request: Request, m: str = "default"):
     saved = store.save_manager(await body_of(request), m)
     background(prepare(saved))
     return {"manager": profile.public(saved)}
+
+
+@app.post("/api/manager/action")
+async def try_action(request: Request, m: str = "default"):
+    """Кнопка «Проверить запрос»: отправляет внешний запрос так же, как робот в разговоре."""
+    data = await body_of(request)
+    if not isinstance(data.get("action"), dict) or not isinstance(data.get("args") or [], list):
+        raise HTTPException(422, "Неверный формат")
+    a = profile.check("actions", [data["action"]], manager_or_404(m)["actions"])[0]
+    return await actions.attempt(a, {p["key"]: v for p, v in zip(a["params"], data.get("args") or [])}, "проба " + uuid.uuid4().hex)
 
 
 # ---------- звонки и карточки ----------
@@ -453,16 +473,8 @@ HEADERS = {"phone": ("телефон", "номер", "phone", "тел"), "name":
 
 
 def read_table(raw: bytes) -> list:
-    """CSV из Excel или обычный: сам находит кодировку, разделитель и нужные столбцы."""
-    try:
-        text = raw.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        text = raw.decode("cp1251", "replace")
-    lines = text.splitlines()
-    if not lines:
-        raise ValueError("Файл пустой")
-    sep = max(";,\t", key=lines[0].count)
-    rows = list(csv.reader(lines, delimiter=sep))
+    """Книга Excel или CSV: сам находит кодировку, разделитель и нужные столбцы."""
+    rows = [r or [""] for r in sheet.rows(raw)]
     head = [h.strip().lower() for h in rows[0]]
     where = {f: next((i for i, h in enumerate(head) if h.startswith(names)), None) for f, names in HEADERS.items()}
     if where["phone"] is None:
@@ -537,7 +549,7 @@ def dialer_state(m: str = "default"):
     return {**dialer.state(m), "total": len(people), "now": len(sim.waiting(m)), "pretended": len(sim.seen(m)),
             "waiting": sum(bool(c["next_at"]) and c["refusal"] == "active" for c in people),
             "done": sum(c["refusal"] == "active" and bool(c["stage"]) for c in people),
-            "refused": sum(c["refusal"] != "active" for c in people),
+            "refused": sum(c["refusal"] != "active" for c in people), "scenes": sim.kind(m),
             "calls": [call_now(c) for c in dialer.shown(m)]}
 
 
@@ -546,6 +558,13 @@ async def dialer_switch(request: Request, m: str = "default"):
     manager_or_404(m)
     data = await body_of(request)
     return dialer.switch(m, data.get("on") is True, together=data.get("together"))
+
+
+@app.post("/api/dialer/scenes")
+async def new_scenes(m: str = "default"):
+    """Разговоры для стенда под эту кампанию. Придумывает Gemini, это стоит копейки."""
+    manager_or_404(m)
+    return await draft.rehearse(m)
 
 
 @app.post("/api/dialer/calls/{pid}/hangup")

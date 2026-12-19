@@ -10,7 +10,7 @@ from datetime import datetime
 from . import config, profile
 
 LIMITS = {"names_f": 400, "names_m": 400, "company": 120, "greeting": 600, "goal": 2000, "script": 8000,
-          "knowledge": 20000, "objections": 8000, "style": 2000}
+          "knowledge": 20000, "objections": 8000, "style": 2000, "role": 120}
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS managers(id TEXT PRIMARY KEY, config TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS calls(id TEXT PRIMARY KEY, manager_id TEXT, config TEXT, started REAL,
@@ -196,10 +196,15 @@ def save_manager(patch: dict, mid="default") -> dict:
     return merged
 
 
+def new_manager(m: dict) -> str:
+    new = uuid.uuid4().hex[:12]
+    _run("INSERT INTO managers VALUES(?,?)", (new, json.dumps(m, ensure_ascii=False)))
+    return new
+
+
 def copy_manager(mid, title) -> str:
-    source, new = get_manager(mid), uuid.uuid4().hex[:12]
-    source["title"] = profile.check("title", title, "")
-    _run("INSERT INTO managers VALUES(?,?)", (new, json.dumps(source, ensure_ascii=False)))
+    new = new_manager({**get_manager(mid), "title": profile.check("title", title, "")})
+    set_setting("scenes:" + new, setting("scenes:" + mid))
     for r in _run("SELECT * FROM catalogs WHERE manager_id=?", (mid,)):
         _run("INSERT INTO catalogs VALUES(?,?,?,?,?,?)", (uuid.uuid4().hex, new, r["name"], r["count"], r["data"], time.time()))
     return new
@@ -245,8 +250,7 @@ def unpack_manager(data: dict) -> dict:
         if not isinstance(rows, list) or not 0 < len(rows) <= 5000 or not all(isinstance(r, dict) and all(isinstance(v, (str, int, float)) for v in r.values()) for r in rows):
             raise ValueError("Справочник в файле испорчен")
         ready[re.sub(r"[\r\n\t]", " ", str(b.get("name") or "")).strip()[:100] or "справочник"] = rows
-    new = uuid.uuid4().hex[:12]
-    _run("INSERT INTO managers VALUES(?,?)", (new, json.dumps(m, ensure_ascii=False)))
+    new = new_manager(m)
     for name, rows in ready.items():
         _run("INSERT INTO catalogs VALUES(?,?,?,?,?,?)", (uuid.uuid4().hex, new, name, len(rows), json.dumps(rows, ensure_ascii=False), time.time()))
     return {"id": new, "notes": notes}
@@ -260,6 +264,7 @@ def delete_manager(mid):
     _run("DELETE FROM catalogs WHERE manager_id=?", (mid,))
     set_setting("dialer:" + mid, None)
     set_setting("sim:" + mid, None)
+    set_setting("scenes:" + mid, None)
 
 
 # ---------- звонки ----------

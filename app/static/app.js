@@ -6,6 +6,7 @@ import { queue } from "./queue.js";
 import { spending } from "./spend.js";
 import { list, loadVoices, now_, stopSample } from "./voices.js";
 import { keys } from "./keys.js";
+import { initCreate, drafted } from "./create.js";
 import "./glass.js";
 import { quiet, watch } from "./notify.js";
 import { caller } from "./phone.js";
@@ -46,6 +47,7 @@ async function choose(id) {
   S.bestEar = best_ear;
   if (!form.model.options.length) initSetup(models, ears, () => { now_(); campaigns(); });
   fill();
+  drafted();
   await campaigns();
   now_();
   list();
@@ -57,12 +59,7 @@ $("#campaign").onchange = (e) => {
   if (S.talk || (dirty && !confirm("Изменения в настройках не сохранены. Перейти без них?"))) { e.target.value = S.m; return; }
   choose(e.target.value);
 };
-$("#copy").onclick = async () => {
-  if (S.talk) return;
-  const title = prompt(`Название новой кампании. Настройки и справочники скопируются из «${S.manager.title}», контакты нет.`);
-  if (!title?.trim()) return;
-  try { await choose((await api(withM("managers"), "POST", { title })).id); location.hash = "#setup"; } catch (e) { alert(e.message); }
-};
+initCreate(choose);
 $("#pack").onclick = async () => {
   const note = $("#pack-note");
   if (dirty) { note.textContent = "Сначала сохраните изменения, иначе в файл они не попадут"; return; }

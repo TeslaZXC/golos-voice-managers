@@ -40,6 +40,21 @@ function howMany(s) {
     return b;
   }));
 }
+// под свою кампанию стенду нужны свои разговоры: их один раз придумывает нейросеть
+function scenes(s) {
+  const p = $("#scenes"), own = s.scenes === "own";
+  if (p.dataset.busy) return;
+  p.hidden = s.scenes === "grain" || s.on;
+  p.replaceChildren(own ? "Разговоры на стенде придуманы под эту кампанию" : "Разговоры на стенде пока общие",
+    btn(own ? "Придумать другие" : "Придумать под эту кампанию", async () => {
+      p.dataset.busy = "1";
+      p.replaceChildren("Придумываю разговоры, это до минуты…");
+      let text;
+      try { const r = await api(withM("dialer/scenes"), "POST"); text = `Придумано разговоров: ${r.count}. Стоило ${r.rub.toLocaleString("ru", { maximumFractionDigits: 2 })} ₽`; } catch (e) { text = e.message; }
+      p.replaceChildren(text);
+      setTimeout(() => { delete p.dataset.busy; again(); }, 6000);
+    }, "link"));
+}
 async function act(body) {
   $("#dialer-err").textContent = "";
   try { await api(withM("dialer"), "POST", body); } catch (e) { $("#dialer-err").textContent = e.message; }
@@ -60,7 +75,7 @@ async function dialer() {
   const b = $("#dialer");
   $("#dialer-title").textContent = s.on ? "Идёт обзвон" : "Обзвон остановлен";
   $("#dialer-note").textContent = s.on ? "Это стенд: разговоры разыгрываются, на настоящие номера звонков нет"
-    : s.note || "Робот обзвонит очередь на стенде: увидите разговоры, уведомления и итоги. На настоящие номера звонков не будет." + (s.total ? "" : " Очередь пустая, поэтому возьмёт десять учебных номеров.");
+    : s.note || "Робот обзвонит очередь на стенде: увидите разговоры, уведомления и итоги. На настоящие номера звонков не будет." + (s.total ? "" : " Очередь пустая, поэтому возьмёт учебные номера.");
   b.textContent = s.on ? "Остановить" : "Начать обзвон";
   b.className = s.on ? "main stop" : "main";
   b.disabled = false;
@@ -71,6 +86,7 @@ async function dialer() {
     contacts();
   };
   howMany(s);
+  scenes(s);
   $("#counts").replaceWith(Object.assign(dots([["Всего номеров", s.total], ["В очереди", s.waiting], s.calls.some((c) => c.state !== "ended") ? ["Звоним сейчас", s.calls.filter((c) => c.state !== "ended").length] : ["Можно звонить сейчас", s.now], ["Разговор состоялся", s.done], ["Отказались", s.refused]]), { id: "counts", className: "dots tiles" }));
   live(s);
   now = new Map(s.calls.filter((c) => c.state !== "ended" && c.contact_id).map((c) => [c.contact_id, c.state]));

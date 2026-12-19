@@ -37,6 +37,7 @@
         <p id="dialer-note" class="lead" role="status"></p>
         <div class="pick"><span id="many-label">Звонков сразу</span><div class="seg" id="many" role="group" aria-labelledby="many-label"></div></div>
         <div class="save"><button id="dialer" type="button" class="main"></button><button id="sim-drop" type="button" class="link" hidden>Убрать имитацию</button></div>
+        <p id="scenes" class="hint" role="status" hidden></p>
         <p id="dialer-err" class="err" role="status"></p>
       </div>
       <dl id="counts" class="dots"></dl>
@@ -50,7 +51,7 @@
     <div class="panel glass">
     <div class="head"><h2>Очередь</h2>
     <div class="save">
-      <label class="small file">Загрузить таблицу CSV<input id="csv" type="file" accept=".csv,text/csv"></label>
+      <label class="small file">Загрузить Excel или CSV<input id="csv" type="file" accept=".xlsx,.csv,text/csv"></label>
       <button id="add-open" type="button" class="small" aria-expanded="false" aria-controls="add">Добавить номер</button>
       <a id="sample" download="контакты-образец.csv">Образец таблицы</a>
     </div></div>
@@ -104,10 +105,14 @@
       <form id="form">
         <div><h1>Настройки</h1>
         <p class="lead">Сначала кампания, она работает со следующего разговора. Ключи нейросетей общие для всех кампаний, они <a href="#setup/keys">в конце страницы</a>.</p></div>
+        <section id="drafted" class="panel glass" hidden></section>
         <section class="panel glass">
         <h2 id="s-who">Кто и как говорит</h2>
         <label>Название кампании<input name="title" maxlength="80" required></label>
-        <label>Компания<input name="company" maxlength="120" required></label>
+        <div class="two">
+          <label>Компания<input name="company" maxlength="120" required></label>
+          <label>Кем он представляется<input name="role" maxlength="120" required></label>
+        </div>
         <div class="two">
           <label>Имена для женского голоса<input name="names_f" maxlength="400" required></label>
           <label>Имена для мужского голоса<input name="names_m" maxlength="400" required></label>
@@ -117,6 +122,9 @@
         <p class="hint">На месте {имя} прозвучит выбранное имя</p>
         <label>Цель звонка<textarea name="goal" rows="3" maxlength="2000"></textarea></label>
         <label>План разговора<textarea name="script" rows="8" maxlength="8000"></textarea></label>
+        <h3>Развилки</h3>
+        <p class="hint">Куда повернуть разговор, если человек ответил не по плану</p>
+        <div id="branches" class="editor"></div>
         <label>Ответы на возражения<textarea name="objections" rows="5" maxlength="8000"></textarea></label>
         <label>Манера речи<textarea name="style" rows="2" maxlength="2000"></textarea></label>
         <div class="three">
@@ -135,7 +143,7 @@
         <h2 id="s-know">Что робот знает</h2>
         <label>Главное, что он помнит всегда<textarea name="knowledge" rows="5" maxlength="20000"></textarea></label>
         <h3>Справочники</h3>
-        <p class="hint">Прайс, остатки, адреса складов. Робот ищет в них прямо во время звонка и отвечает только тем, что нашёл. CSV, JSON, MD или TXT до 2 МБ.</p>
+        <p class="hint">Прайс, остатки, адреса складов. Робот ищет в них прямо во время звонка и отвечает только тем, что нашёл. Excel, CSV, JSON, MD или TXT до 2 МБ.</p>
         <div id="catalogs"></div>
         </section>
         <section class="panel glass">
@@ -271,6 +279,20 @@
 </main>
 </div>
 <dialog id="sheet" class="sheet" aria-labelledby="sheet-title"><div class="sheet-in"><header><h2 id="sheet-title"></h2><button id="sheet-close" type="button" class="round" aria-label="Закрыть"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header><div id="sheet-body"></div></div></dialog>
+<dialog id="new" class="sheet" aria-labelledby="new-title"><div class="sheet-in"><header><h2 id="new-title">Новая кампания</h2><button id="new-close" type="button" class="round" aria-label="Закрыть"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+  <form id="new-words">
+    <label>Опишите задачу своими словами<textarea name="text" rows="8" minlength="20" maxlength="6000" required placeholder="Кто звонит, кому, зачем и что нужно узнать"></textarea></label>
+    <p class="hint">Нейросеть составит план разговора, таблицу, воронку и правила. Чем больше фактов о товаре и условиях вы напишете, тем больше робот сможет рассказать.</p>
+    <div id="new-examples" class="save"><span class="dim">Примеры</span></div>
+    <div class="save"><button class="main">Собрать кампанию</button></div>
+  </form>
+  <p id="new-note" class="hint" role="status"></p>
+  <form id="new-copy">
+    <h3>Или скопировать нынешнюю</h3>
+    <p id="new-from" class="hint"></p>
+    <div class="save"><label>Название<input name="title" maxlength="80" required></label><button type="submit" class="small">Скопировать</button></div>
+  </form>
+</div></dialog>
 <div id="toasts" role="status" aria-live="polite"><a id="toasts-more" href="#people" hidden></a></div>
 <audio id="player"></audio>
 <script type="module" src="app.js"></script>

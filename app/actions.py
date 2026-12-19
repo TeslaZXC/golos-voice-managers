@@ -66,8 +66,8 @@ async def deliver(url, auth, call_id, payload, transport=None) -> bool:
     return False
 
 
-async def run(a: dict, args: dict, call_id: str, transport=None) -> dict:
-    """Выполняет действие и возвращает ответ для модели вместе с номером записи в журнале."""
+async def attempt(a: dict, args: dict, call_id: str, transport=None) -> dict:
+    """Один запрос: что отправили, чем ответили и за сколько."""
     args = {p["key"]: str(args.get(p["key"], ""))[:500] for p in a["params"]}
     key = hashlib.sha256(json.dumps([call_id, a["key"], args], sort_keys=True).encode()).hexdigest()[:32]
     start, url = time.monotonic(), a["url"]
@@ -94,8 +94,14 @@ async def run(a: dict, args: dict, call_id: str, transport=None) -> dict:
     except (httpx.HTTPError, httpx.InvalidURL) as e:
         status, body = "нет связи", {"error": type(e).__name__}
     ms = round((time.monotonic() - start) * 1000)
-    ok = isinstance(status, int) and 200 <= status < 300
-    rid = store.log_api(call_id, a["name"], args, status, body, ms, key)
+    return {"ok": isinstance(status, int) and 200 <= status < 300, "status": status, "answer": body, "ms": ms, "args": args, "key": key}
+
+
+async def run(a: dict, args: dict, call_id: str, transport=None) -> dict:
+    """Выполняет действие и возвращает ответ для модели вместе с номером записи в журнале."""
+    r = await attempt(a, args, call_id, transport)
+    ok, status, body = r["ok"], r["status"], r["answer"]
+    rid = store.log_api(call_id, a["name"], r["args"], status, body, r["ms"], r["key"])
     reply = {"ok": ok, "tool_call_id": rid, "answer": body if len(json.dumps(body)) < 6000 else str(body)[:6000]}
     if status == 409:
         reply["what_to_do"] = "Это уже занято. Предложи свежие варианты из ответа и согласуй замену."
