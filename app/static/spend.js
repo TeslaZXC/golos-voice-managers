@@ -34,8 +34,8 @@ function limits(data) {
       el("label", {}, t, el("input", { name: k, type: "number", min: 0, max: 10000, step: "any", value: data.limits[k], required: true }))),
     el("button", { className: "small", textContent: "Сохранить" }));
   const note = el("p", { className: "hint", role: "status", textContent: data.stopped
-    ? data.stopped + " Платные голоса сейчас не включатся, разговор пойдёт голосом Google."
-    : `Считаются голоса и распознавание, сегодня ушло ${rub(data.limited)}. Ответы робота лимит не расходуют. Когда лимит кончится, робот договорит голосом Google, разговор не оборвётся.` });
+    ? data.stopped + " Новый звонок сейчас не начнётся, поднимите лимит."
+    : `Считаются голоса и распознавание, сегодня ушло ${rub(data.limited)}. Ответы робота лимит не расходуют. Когда лимит на разговор кончится, робот попрощается сам. Дневной лимит не обрывает начатый разговор, но новый не начнётся.` });
   f.onsubmit = async (e) => {
     e.preventDefault();
     try {

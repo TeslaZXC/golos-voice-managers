@@ -1,4 +1,4 @@
-"""Имитации Gemini Live и ElevenLabs: тот же протокол, вместо голоса тон."""
+"""Имитации Gemini Live, текстовых моделей и сервисов голоса: тот же протокол, вместо голоса тон."""
 import asyncio
 import base64
 import json
@@ -8,7 +8,7 @@ import websockets
 
 GEMINI = {"setup": None, "interrupted": 0, "phrases": [], "slow": 0, "deaf": 0, "lost": 0, "ask": None, "tools": []}
 ELEVEN = []
-TUNNEL = {"said": [], "balance": 500.0, "fail": 0, "pending": False}
+TUNNEL = {"balance": 500.0}
 VOICES = {"said": [], "fail": {}, "lists": 0}      # прямые сервисы голосов: что просили озвучить и какой ошибкой ответить
 HEARD = {"text": "", "sent": 0, "wait": 0}      # второе распознавание: что оно ответит
 YANDEX = {"text": "", "sent": [], "wait": 0, "fail": 0}      # быстрое распознавание: размеры присланных кусков, задержка и код ошибки
@@ -21,9 +21,6 @@ ANSWERS = ["Понял, пшеница. Какой объём в тоннах?",
 def tone(ms, rate=24000, freq=440):
     t = np.arange(rate * ms // 1000) / rate
     return (np.sin(2 * np.pi * freq * t) * 8000).astype("<i2").tobytes()
-
-
-SPOKEN = []      # что просили произнести дословно
 
 
 async def gemini(ws):
@@ -91,10 +88,6 @@ async def gemini(ws):
             turn = asyncio.create_task(say(ANSWERS[n % 3], last=n == 2, think=GEMINI["slow"]))
             n += 1
             continue
-        if text := data.get("text"):
-            SPOKEN.append(text.split("сказав: ")[1])
-            turn = asyncio.create_task(say(SPOKEN[-1]))
-            continue
         if "activityStart" in data:
             heard, open_ = 0, True
             if not GEMINI["deaf"]:
@@ -138,7 +131,7 @@ async def eleven(reader, writer):
         await writer.drain()
         return writer.close()
     service = head.split(" ")[1].split("/")[1].split("?")[0]
-    if service == "llm":
+    if service in ("llm", "chat"):      # chat — та же текстовая модель, но через AITUNNEL
         return await thinker(head, reader, writer)
     if service == "yandexstt" and head.startswith("POST"):
         size = int(next(x.split(":")[1] for x in head.split("\r\n") if x.lower().startswith("content-length")))
@@ -167,7 +160,7 @@ async def eleven(reader, writer):
         await writer.drain()
         return writer.close()
     body = json.loads(raw)
-    if service in ("yandex", "fish", "cartesia", "inworld"):
+    if service in ("yandex", "cartesia", "inworld"):
         await direct(service, head, body, writer)
         await writer.drain()
         return writer.close()
@@ -186,10 +179,6 @@ async def eleven(reader, writer):
         writer.write(b"HTTP/1.1 " + code + b"\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n" % len(out) + out)
         await writer.drain()
         return writer.close()
-    if "/audio/speech" in head:
-        await tunnel(head, body, writer)
-        await writer.drain()
-        return writer.close()
     key = next(x.split(": ")[1] for x in head.split("\r\n") if x.lower().startswith("xi-api-key"))
     ELEVEN.append({"path": head.split(" ")[1], **body})
     if key == "free":
@@ -197,7 +186,7 @@ async def eleven(reader, writer):
         writer.write(b"HTTP/1.1 402 X\r\nConnection: close\r\nContent-Length: %d\r\n\r\n" % len(err) + err)
     else:
         writer.write(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: audio/pcm\r\n\r\n")
-        pcm = tone(1200, freq=880)
+        pcm = tone(VOICES.get("eleven", 1200), freq=880)
         for i in range(0, len(pcm), 4801):   # нечётные куски: проверяем склейку отсчётов
             writer.write(pcm[i:i + 4801])
             await writer.drain()
@@ -208,7 +197,8 @@ async def eleven(reader, writer):
 
 async def thinker(head, reader, writer):
     """Текстовая модель: список моделей и ответ потоком, по слову в сообщении."""
-    assert "Api-Key SECRET-Y" in head
+    cheap = " /chat/" in head
+    assert ("Bearer SECRET-T" if cheap else "Api-Key SECRET-Y") in head
     if head.startswith("GET"):
         MIND["models"] += 1
         plain(writer, 200, json.dumps({"data": [{"id": f"gpt://folder/{m}/latest"} for m in ("qwen3.6-35b-a3b", "qwen4-35b-a3b")]}).encode())
@@ -237,7 +227,8 @@ async def thinker(head, reader, writer):
         raw = json.dumps(args, ensure_ascii=False)
         await delta(tool_calls=[{"index": 0, "id": f"c{n}", "type": "function", "function": {"name": name, "arguments": raw[:3]}}])
         await delta(tool_calls=[{"index": 0, "function": {"arguments": raw[3:]}}])
-    writer.write(b'data: {"choices":[],"usage":{"prompt_tokens":2000,"completion_tokens":20}}\n\ndata: [DONE]\n\n')
+    usage = {"prompt_tokens": 2000, "completion_tokens": 20, **({"cost_rub": 0.015, "balance": TUNNEL["balance"] - 0.015} if cheap else {"prompt_tokens_details": {"cached_tokens": MIND.get("cached", 0)}})}
+    writer.write(f'data: {json.dumps({"choices": [], "usage": usage})}\n\ndata: [DONE]\n\n'.encode())
     await writer.drain()
     writer.close()
 
@@ -294,7 +285,6 @@ async def listing(head, service, writer):
     """Списки голосов аккаунта. Без ключа сервисы отвечают отказом."""
     out = {"cartesia": {"data": [{"id": "c-1", "name": "Светлана", "gender": "feminine", "tagline": "Тёплый голос"}], "has_more": False},
            "inworld": {"voices": [{"voiceId": "Nikolai", "displayName": "Nikolai", "gender": "male", "description": "Low", "langCode": "RU_RU"}]},
-           "fish": {"items": [{"_id": "mine", "title": "Мой голос", "state": "trained", "tags": ["male"]}, {"_id": "raw", "title": "Черновик", "state": "training"}]},
            "v1": {"voices": [{"voice_id": "roger", "name": "Roger", "category": "premade"}, {"voice_id": "own1", "name": "Клон", "category": "cloned", "labels": {"gender": "female"}}]}}.get(service)
     VOICES["lists"] += out is not None
     if out is None:
@@ -307,7 +297,7 @@ async def listing(head, service, writer):
 
 
 async def direct(service, head, body, writer):
-    """Яндекс, Fish Audio, Cartesia, Inworld: у каждого свой вид ответа."""
+    """Яндекс, Cartesia, Inworld: у каждого свой вид ответа."""
     VOICES["said"].append({"service": service, "path": head.split(" ")[1], "head": head, "body": body})
     if code := VOICES["fail"].get(service):
         return plain(writer, code, b'{"error":{"message":"no"}}')
@@ -317,9 +307,7 @@ async def direct(service, head, body, writer):
     pcm = tone(VOICES.get("ms", 1000), freq=550)
     pcm = bytes(VOICES.get("edges", 0) * 48) + pcm + bytes(VOICES.get("edges", 0) * 48)      # тишина по краям, как у Яндекса
     parts = [base64.b64encode(pcm[i:i + 9600]).decode() for i in range(0, len(pcm), 9600)]
-    if service == "fish":
-        out = pcm
-    elif service == "yandex":
+    if service == "yandex":
         out = "\n".join(json.dumps({"result": {"audioChunk": {"data": p}, "startMs": "0"}}) for p in parts).encode()
     elif service == "cartesia":
         out = "".join(f"event: chunk\ndata: {json.dumps({'type': 'chunk', 'done': False, 'data': p})}\n\n" for p in parts).encode() + b'data: {"type":"done","done":true}\n\n'
@@ -329,24 +317,6 @@ async def direct(service, head, body, writer):
         writer.write(out[i:i + 7001])
         await writer.drain()
         await asyncio.sleep(0.002)
-
-
-async def tunnel(head, body, writer):
-    """AITUNNEL: цена и остаток приходят в заголовках ответа."""
-    assert "SECRET-T" in head and body["response_format"] == "pcm"
-    if TUNNEL["fail"]:
-        err = b'{"error":{"message":"no money"}}'
-        return writer.write(b"HTTP/1.1 %d X\r\nConnection: close\r\nContent-Length: %d\r\n\r\n" % (TUNNEL["fail"], len(err)) + err)
-    cost = len(body["input"]) * {"eleven-v4-turbo": 8000, "qwen-audio-3.1-tts-plus": 6000, "gpt-4o-mini-tts": 3000}[body["model"]] / 1e6
-    TUNNEL["said"].append(body)
-    TUNNEL["balance"] -= cost
-    money = "X-AITunnel-Cost-Pending: true\r\n" if TUNNEL["pending"] else f"cost-rub: {cost}\r\nbalance: {TUNNEL['balance']}\r\n"
-    writer.write(f"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: audio/pcm\r\n{money}\r\n".encode())
-    pcm = tone(2000, freq=660)
-    for i in range(0, len(pcm), 4801):
-        writer.write(pcm[i:i + 4801])
-        await writer.drain()
-        await asyncio.sleep(0.01)
 
 
 async def serve(gport, eport, sport=0):

@@ -8,9 +8,9 @@ import httpx
 import pytest
 
 from app import config, extract, profile, spend, store, stt
-from app.call import BLUR, CUT, ECHO, NEARBY, Call, without_echo
+from app.call import BLUR, CUT, NEARBY, Call, without_echo
 from tests import fakes
-from tests.conftest import BASE
+from tests.conftest import BASE, MARINA, VOICE
 from tests.test_app import last_call, put, run
 from tests.test_spend import net
 
@@ -39,7 +39,7 @@ def test_robot_gets_words_not_sound():
     assert said() == ["пятнадцать тонн зерна"] and any("тоннах" in x for x in said("bot"))
     m = last_call()["metrics"]
     assert m["server_ms"][0] < 400 and len(m["ear_ms"]) == len(fakes.YANDEX["sent"]) == 1
-    rows = [dict(r) for r in store._run("SELECT * FROM spend")]
+    rows = [dict(r) for r in store._run("SELECT * FROM spend WHERE kind='hear'")]
     assert [(r["kind"], r["model"], r["rub"]) for r in rows] == [("hear", "yandex-stt", 0.16)] and net("yandex")["kinds"]["hear"] == 0.16
     assert net("tunnel")["total"] == 0      # остаток AITUNNEL распознавание Яндекса не трогает
 
@@ -80,8 +80,7 @@ def test_interrupted_robot_knows_it():
 
 
 def test_nod_goes_past_and_no_stops():
-    put(voice="gemini:Puck")
-    fakes.YANDEX["text"] = "угу"
+    fakes.YANDEX["text"], fakes.VOICES["eleven"] = "угу", 2000
     events, _ = run([(0.2, 0.44)], timeout=3)
     assert len(fakes.YANDEX["sent"]) == 1 and not [e for e in events if e["type"] == "interrupted"] and not fakes.GEMINI["texts"]
     fakes.YANDEX.update(text="нет стойте", sent=[])
@@ -104,18 +103,20 @@ def test_robot_knows_its_own_words(heard, short, left):
 
 def test_echo_is_not_the_client():
     """Динамик попал в микрофон: робот не приписывает свои слова клиенту и больше не перебивает сам себя."""
-    put(voice="gemini:Kore", greeting=HELLO)      # женский голос, поэтому имя — Анна
+    put(voice=MARINA, greeting=HELLO)      # женский голос, поэтому имя — Анна
+    fakes.VOICES["eleven"] = 2000
     fakes.YANDEX["text"] = by_turn("меня зовут анна компания зернотрейд", "мы закупаем зерно")
     events, _ = run([(0.2, 1.0), (2.2, 2.9)], timeout=6)
-    assert fakes.GEMINI["texts"] == [ECHO] and not said() and last_call()["metrics"]["echo"] == 1
+    assert not fakes.GEMINI["texts"] and not said() and last_call()["metrics"]["echo"] == last_call()["metrics"]["again"] == 1      # прерванный вопрос повторил сам, без модели
     assert len([e for e in events if e["type"] == "interrupted"]) == 1 and len([e for e in events if e["type"] == "echo"]) == 1
 
 
 def test_answer_after_echo_is_heard():
-    put(voice="gemini:Kore", greeting=HELLO)      # женский голос, поэтому имя — Анна
+    put(voice=MARINA, greeting=HELLO)      # женский голос, поэтому имя — Анна
+    fakes.VOICES["eleven"] = 2000
     fakes.YANDEX["text"] = by_turn("меня зовут анна компания зернотрейд", "пятнадцать тонн")
     run([(0.2, 1.0), (5.0, 5.9)], timeout=8)
-    assert fakes.GEMINI["texts"] == [ECHO, "пятнадцать тонн"] and said() == ["пятнадцать тонн"]
+    assert fakes.GEMINI["texts"] == ["пятнадцать тонн"] and said() == ["пятнадцать тонн"]
 
 
 def far(monkeypatch, *spans, level=0.15):
@@ -146,7 +147,7 @@ def test_voice_in_the_background_does_not_stop_the_robot(monkeypatch):
 @pytest.mark.parametrize("text,stops", [("здравствуйте", False), ("подождите я за рулём", True)])
 def test_quiet_voice_over_the_greeting_is_checked_by_words(monkeypatch, text, stops):
     """Голоса клиента ещё не слышали: тихую речь сверяем по словам. Своё «здравствуйте» из динамика приветствие не обрывает."""
-    put(voice="gemini:Kore", greeting=HELLO)
+    put(voice=MARINA, greeting=HELLO)
     fakes.YANDEX["text"] = text
     far(monkeypatch, (0, 2))
     events, _ = run([(0.2, 0.8)], timeout=5)
@@ -193,7 +194,7 @@ def test_no_quick_word_while_client_goes_on(monkeypatch):
     from tests.test_lively import record
     monkeypatch.setattr(config, "NODS", ["Ага."])
     record("Ага.")
-    fakes.GEMINI["slow"] = 1.5
+    fakes.GEMINI["slow"] = 2
     fakes.YANDEX["text"] = by_turn("есть пшеница", "и ячмень фуражный")
     events, _ = run([(2.5, 3.3), (3.85, 4.7)], timeout=9)
     assert len([e for e in events if e["type"] == "nod"]) == 1 and said() == ["есть пшеница и ячмень фуражный"]
@@ -204,7 +205,7 @@ def test_question_gets_a_fitting_word(monkeypatch):
     from tests.test_lively import record
     monkeypatch.setattr(config, "NODS", ["Угу.", "Так."])
     record("Угу.", "Так.")
-    m, v = store.get_manager(), config.voice("gemini:Charon")
+    m, v = store.get_manager(), config.voice(VOICE)
     for q in ("а почём берёте", "сколько платите", "вы откуда", "есть ли самовывоз"):
         assert {lively.nod(m, v, "Так.", q)[0] for _ in range(8)} == {"Так."}, q
     assert {lively.nod(m, v, "", "есть пшеница")[0] for _ in range(40)} == {"Угу.", "Так."}
@@ -225,7 +226,7 @@ def test_broken_recognition_leaves_gemini_to_listen():
     events, _ = run([(2.5, 3.5), (7, 8), (11.5, 12.5)], timeout=16)
     assert len(fakes.GEMINI["phrases"]) == 3 and min(fakes.GEMINI["phrases"]) > 25000 and len(fakes.YANDEX["sent"]) == 2
     assert [e["text"] for e in events if e["type"] == "note"] and said()[:3] == [f"Реплика клиента {i}." for i in (1, 2, 3)]
-    assert last_call()["metrics"]["ear_failed"] == 2 and not store._run("SELECT 1 FROM spend")
+    assert last_call()["metrics"]["ear_failed"] == 2 and not store._run("SELECT 1 FROM spend WHERE kind='hear'")
 
 
 def test_slow_recognition_does_not_hang_the_call():
@@ -251,20 +252,20 @@ def test_name_follows_the_voice():
     from tests.test_tz import swap_talk
     put(names_f="Мария", names_m="Олег", greeting="Здравствуйте! Меня зовут {имя}.")
     fakes.YANDEX["text"] = "да слушаю"
-    events, _ = run([], timeout=2.5, query="?voice=gemini:Kore")
+    events, _ = run([], timeout=2.5, query="?voice=" + MARINA)
     assert events[0]["name"] == "Мария" and said("bot") == ["Здравствуйте! Меня зовут Мария."] and last_call()["config"]["robot_name"] == "Мария"
     assert "Ты — Мария," in fakes.GEMINI["setup"]["systemInstruction"]["parts"][0]["text"]
-    events, _, _ = asyncio.run(swap_talk("", "gemini:Kore"))      # голос сменили посреди разговора
+    events, _, _ = asyncio.run(swap_talk("", MARINA))      # голос сменили посреди разговора
     assert [e["name"] for e in events if e["type"] == "name"] == ["Мария"]
     assert "зовут тебя Мария" in fakes.GEMINI["texts"][0] and "в женском роде" in fakes.GEMINI["texts"][0]
 
 
 def test_one_person_always_hears_one_name():
-    m = {**config.DEFAULT_MANAGER, "voice": "gemini:Kore"}
+    m = {**config.DEFAULT_MANAGER, "voice": MARINA}
     assert len({config.dress(m, "", "contact-7")["robot_name"] for _ in range(20)}) == 1
     many = {config.dress(m, "", str(i))["robot_name"] for i in range(60)}
     assert many == {"Анна", "Мария", "Елена", "Ольга", "Дарья"}
-    man = config.dress(m, "gemini:Charon", "contact-7")
+    man = config.dress(m, VOICE, "contact-7")
     assert man["robot_name"] in m["names_m"] and man["robot_name"] in man["greeting"] and "{" not in man["greeting"]
 
 
@@ -355,7 +356,7 @@ def test_journal_search_and_picked_export():
         hit = lambda q: httpx.get(f"{API}/calls", params={"m": mid, "q": q}).json()[0]["hit"]
         assert hit("сорок") == "Пшеница, сорок тонн" and hit("товар") == ""      # найденная реплика видна прямо в списке
         c = httpx.get(f"{API}/calls", params={"m": mid}).json()[0]
-        assert (c["stage"], c["stage_name"], c["summary"]) == ("has_goods", "Есть товар", "Итог 1") and c["voice"] == "gemini:Charon" and "transcript" not in c
+        assert (c["stage"], c["stage_name"], c["summary"]) == ("has_goods", "Есть товар", "Итог 1") and c["voice"] == VOICE and "transcript" not in c
         picked = httpx.post(f"{API}/export.json?m={mid}", json={"ids": [ids[1]]})
         assert [x["summary"] for x in json.loads(picked.text)] == ["Итог 1"] and len(httpx.get(f"{API}/export.json?m={mid}").json()) == 2
         assert httpx.post(f"{API}/export.csv?m={mid}", json={}).status_code == 422

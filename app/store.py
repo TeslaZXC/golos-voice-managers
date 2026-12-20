@@ -39,15 +39,26 @@ _ready: dict = {}      # путь к базе: соединение, котор�
 _lock = threading.Lock()
 
 
-# отпечатки прежнего скрипта закупки зерна: у кого он не тронут, получит новый, а свои правки остаются как есть
-GRAIN = {"script": "c565a6d02f26b79c", "goal": "7c50551c7cbaf8d7", "knowledge": "5393923137e990e7", "branches": "c050151d90b98137", "columns": "2ec534ff769d633e"}
+# отпечатки прежних скриптов закупки зерна: у кого скрипт не тронут, получит новый, а свои правки остаются как есть
+GRAIN = {"script": ("c565a6d02f26b79c", "2a77d22baed3cc4b"), "goal": ("7c50551c7cbaf8d7", "a18a2645c71e1faa"), "knowledge": ("5393923137e990e7", "d381faaebc1359e1"),
+         "branches": ("c050151d90b98137", "809a1499ce16cfed"), "columns": ("2ec534ff769d633e", "73c6158ef9ca8356")}
+# убранные голоса, которые говорили женским голосом: вместо них тоже станет женский
+WOMEN = set("""Leda Aoede Kore Zephyr Achernar Autonoe Callirrhoe Despina Erinome Gacrux Laomedeia Pulcherrima Sulafat Vindemiatrix coral marin nova sage shimmer
+bf75c2e80b0e441485eeec20330a75fa 7adab54c80d34cba8c11463ab1502c9a 6d23d3209d6849e0b24ddae6f734afe9 911cdc7841634850ba72d88f5ed8c576
+34d923cdf67f41b1b53b52c0d12a8786 a087b73663fa45a1a425634e133f7903 eaa6d52cef3348c9b186df4d9f828449 cde09f575c314ecaa801614c94a738af""".split())
 
 
-def asks_more(old: dict) -> dict:
-    """Кампания с нетронутым скриптом зерна начинает спрашивать, сколько оно лежит и не испорчено ли."""
+def newer_script(old: dict) -> dict:
+    """Кампания с нетронутым скриптом зерна получает нынешний: он короче и не переспрашивает."""
     def same(key):
-        return key in old and hashlib.sha256(json.dumps(old[key], ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16] == GRAIN[key]
+        return key in old and hashlib.sha256(json.dumps(old[key], ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16] in GRAIN[key]
     return {**old, **{k: config.DEFAULT_MANAGER[k] for k in GRAIN if same(k)}} if same("script") else old
+
+
+def living_voice(old: dict) -> dict:
+    """Голосов Google, GPT и Fish Audio больше нет: кампания говорит голосом Яндекса того же пола."""
+    service, _, voice = str(old.get("voice", "")).partition(":")
+    return {**old, "voice": config.DEFAULT_VOICE["f" if voice.split(":")[-1] in WOMEN else "m"]} if service in config.RETIRED_VOICES else old
 
 
 def renamed(old: dict) -> dict:
@@ -111,10 +122,11 @@ def db():
                     con.execute("UPDATE managers SET config=? WHERE id=?", (json.dumps(old, ensure_ascii=False), r["id"]))
                 con.execute("PRAGMA user_version=4")
                 con.commit()
-            if con.execute("PRAGMA user_version").fetchone()[0] < 5:   # в скрипте зерна появились вопросы о хранении и состоянии
+            if con.execute("PRAGMA user_version").fetchone()[0] < 6:   # скрипт зерна стал короче, а голоса Google, GPT и Fish Audio убраны
                 for r in con.execute("SELECT id, config FROM managers").fetchall():
-                    con.execute("UPDATE managers SET config=? WHERE id=?", (json.dumps(asks_more(json.loads(r["config"])), ensure_ascii=False), r["id"]))
-                con.execute("PRAGMA user_version=5")
+                    con.execute("UPDATE managers SET config=? WHERE id=?", (json.dumps(living_voice(newer_script(json.loads(r["config"]))), ensure_ascii=False), r["id"]))
+                con.execute("DELETE FROM settings WHERE key IN ('model:fish', 'voices:fish', 'own:fish')")
+                con.execute("PRAGMA user_version=6")
                 con.commit()
             _ready[path] = con
     return connect(path)
@@ -190,7 +202,7 @@ def check(patch: dict, old: dict) -> dict:
             raise ValueError("Такой модели нет в списке")
         elif key == "ear" and value not in ("", "auto") and value not in config.STT_MODELS:
             raise ValueError("Такого распознавания нет в списке")
-        elif key == "mind" and value not in ("auto", "gemini"):
+        elif key == "mind" and value not in config.MIND_MODES:
             raise ValueError("Такого собеседника нет в списке")
         elif key == "room" and value not in ("", "room", "office"):
             raise ValueError("Такого фона нет в списке")
@@ -245,7 +257,7 @@ def unpack_manager(data: dict) -> dict:
     """Новая кампания из файла. Внешние адреса приходят выключенными: чужой файл не должен сам начать отправлять разговоры."""
     if data.get("file") != FILE or not isinstance(data.get("manager"), dict):
         raise ValueError("Это не файл кампании")
-    patch, notes = {k: v for k, v in data["manager"].items() if k in config.DEFAULT_MANAGER}, []
+    patch, notes = {k: v for k, v in living_voice(data["manager"]).items() if k in config.DEFAULT_MANAGER}, []
     for key, what in (("voice", "Такого голоса здесь нет, стоит обычный"), ("model", "Такой модели Gemini здесь нет, стоит обычная"), ("ear", "Такого распознавания здесь нет, оно выберется само")):
         try:
             check({k: v for k, v in patch.items() if k == key}, config.DEFAULT_MANAGER)

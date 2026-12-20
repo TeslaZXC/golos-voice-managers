@@ -1,5 +1,6 @@
 // Настройка кампании: всё без кода. Справа видно, в каком разделе вы сейчас
 import { $, el, btn, api, withM, save, show, S, ACTIONS, REFUSALS } from "./core.js";
+import { rub } from "./spend.js";
 
 const form = $("#form"), saved = $("#saved");
 const TYPES = { text: "Текст", person: "Имя человека", number: "Число", choice: "Варианты", bool: "Да или нет", date: "Дата", datetime: "Дата и время" };
@@ -44,7 +45,7 @@ const drawStage = (s) => [
   tick(s, "items", "На этом этапе должна быть заполнена таблица")];
 const drawBranch = (b) => el("div", { className: "two" }, field("Если", input(b, "when", { maxLength: 300, required: true })), field("Тогда", input(b, "then", { maxLength: 500, required: true })));
 // словарь произношения: слово можно сразу послушать голосом кампании
-const DEAF = { fish: "Fish Audio", inworld: "Inworld", eleven: "ElevenLabs" };      // ударения в словах эти сервисы не понимают
+const DEAF = { inworld: "Inworld", eleven: "ElevenLabs" };      // ударения в словах эти сервисы не понимают
 const drawSay = (r) => {
   const problem = el("span", { className: "err", role: "status" });
   const hear = btn("Послушать", async () => {
@@ -159,9 +160,15 @@ export async function catalogs() {
     list.length && el("div", { className: "find" }, el("label", {}, "Проверить, что робот найдёт по вопросу", ask), btn("Найти", look)), list.length && found].filter(Boolean));
 }
 
-export function initSetup(models, ears, after) {
+// сколько стоит минута с каждым из тех, кто сочиняет ответы: сервер считает по прошлым звонкам, а пока их нет, по тарифу
+function minds() {
+  const cost = (k) => rub(S.minds?.[k] || 0, 2);
+  $("#mind-note").textContent = `Минута ответов вместе с распознаванием: быстрая около ${cost("auto")}, дешёвая около ${cost("thrifty")}, Gemini Live около ${cost("gemini")}. Быстрая начинает отвечать через 0,2–0,3 секунды, дешёвая почти через секунду. Если модель откажет, разговор подхватит следующая.`;
+}
+
+export function initSetup(ears, after) {
+  minds();
   form.ear.replaceChildren(el("option", { value: "auto", textContent: "Автоматически" }), ...ears.map((x) => el("option", { value: x.id, textContent: x.name + (x.ready ? "" : " (нужен ключ)") })), el("option", { value: "", textContent: "Только Gemini" }));
-  form.model.replaceChildren(...models.map((x) => el("option", { value: x, textContent: x })));
   form.addEventListener("input", (e) => { if (e.target.name) touch(); });
   form.addEventListener("change", (e) => { if (e.target.closest("#fields,#columns,#stages")) rules(); });
   form.onsubmit = async (e) => {

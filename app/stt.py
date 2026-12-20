@@ -66,6 +66,12 @@ def unfinished(text: str) -> float:
 VAT = re.compile(r"\b(без|с|со|включая|плюс)(\s+)(?:азс|мтс|сдс|гдс|мдс|ндэс|эндэс|энд\s?эс)\b", re.I)
 
 
+def per_min() -> float:
+    """Минута разговора у Яндекса: поток оплачивается и пока все молчат."""
+    size, rub = config.STT_MODELS["yandex-stt"]["unit"]
+    return 60 / size * rub
+
+
 def mend(text: str, words: str) -> str:
     """«Без мтс» в разговоре о цене — это «без НДС»: так распознавание ошибается чаще всего. words — слова кампании."""
     return VAT.sub(r"\1\2НДС", text) if "НДС" in words else text

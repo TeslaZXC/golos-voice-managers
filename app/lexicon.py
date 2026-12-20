@@ -2,15 +2,15 @@
 
 Ударную гласную человек пишет большой буквой (озИмая) или ставит перед ней плюс (+озеро). Внутри программы это всегда знак
 ударения после гласной, а каждый сервис получает ударение так, как понимает. Проверено 19.12.2026 на словах «замок» и «мука»:
-Яндекс слушается плюса, Cartesia и GPT — знака, Google — подсказки в задании. Fish Audio ударения не слушается, а плюс читает
-вслух; ElevenLabs и Inworld живым ключом не проверены. Им отдаём слово без пометок, зато написать его можно по звучанию.
+Яндекс слушается плюса, Cartesia — знака. ElevenLabs и Inworld живым ключом не проверены: им отдаём слово без пометок,
+зато написать его можно по звучанию.
 """
 import re
 from functools import lru_cache
 
 MARK = "\u0301"
 VOWELS = "аеёиоуыэюяАЕЁИОУЫЭЮЯ"
-BY_PLUS, BY_MARK = ("yandex",), ("cartesia", "tunnel")
+BY_PLUS, BY_MARK = ("yandex",), ("cartesia",)
 
 
 def stressed(text: str) -> str:
@@ -62,12 +62,3 @@ def apply(text: str, rows: list) -> str:
         i = (m.lastindex - 1) // 2
         return says[i] + m[2 * i + 2]
     return find.sub(one, text)
-
-
-def guide(rows: list, text: str | None = None) -> str:
-    """Подсказка для голоса Google: он читает сам, и подменить ему слово нельзя. text — только слова из этой фразы."""
-    rows = [r for r in rows if text is None or apply(text, [r]) != text]
-    if not rows:
-        return ""
-    return ("\nКАК ПРОИЗНОСИТЬ\nСлева слово, справа его звучание, знак \u0301 стоит после ударной гласной. Так и произноси, а смысл не меняется.\n" +
-            "\n".join(f"- {r['word'].rstrip('*') + ('…' if r['word'].endswith('*') else '')}: {stressed(r['say'])}" for r in rows) + "\n")

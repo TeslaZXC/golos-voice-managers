@@ -10,12 +10,11 @@ import websockets
 from app import actions, catalog, config, extract, profile, store
 from app.call import Call
 from tests import fakes
-from tests.conftest import BASE
+from tests.conftest import BASE, MARINA, VOICE
 from tests.test_app import LOUD, QUIET, last_call, run
 from tests.test_rules import API, BARLEY, M, WHEAT, answer, camp, contacts, decide, item  # noqa: F401
 from tests.test_spend import freq
 
-CORAL = "tunnel:gpt-4o-mini-tts:coral"
 PRICE = "Культура;Класс;Цена закупки\nПшеница;3 класс;15 200\nПшеница;4 класс;13 900\nЯчмень;фуражный;12 400\n"
 
 
@@ -173,30 +172,12 @@ def test_history_reaches_next_call_and_restart_loses_nothing(camp):
     assert "Сорок тонн пшеницы" in text and "Вы уже разговаривали" in text
 
 
-# ---------- GPT и Google ----------
-def test_gpt_can_be_campaign_voice():
-    assert put("default", voice=CORAL).status_code == 200
-    events, audio = run([], timeout=3)
-    assert abs(freq(audio) - 660) < 3 and fakes.TUNNEL["said"][0]["voice"] == "coral" and not [e for e in events if e["type"] in ("voice", "error")]
-
-
-def test_short_first_word_is_ready_in_advance(monkeypatch):
-    monkeypatch.setattr(config, "ACKS", {"f": ["Поняла.", "Да."], "m": []})
-    old, fakes.ANSWERS[0] = fakes.ANSWERS[0], "Поняла. Какой объём в тоннах?"
-    try:
-        run([(2.5, 3.2)], timeout=7, query="?voice=" + CORAL)
-    finally:
-        fakes.ANSWERS[0] = old
-    said = [x["input"] for x in fakes.TUNNEL["said"]]
-    assert sorted(said[1:3]) == ["Да.", "Поняла."] and said.count("Поняла.") == 1 and "Какой объём в тоннах?" in said
-    assert "Поняла. Да." in fakes.GEMINI["setup"]["systemInstruction"]["parts"][0]["text"]
-
-
+# ---------- голос ----------
 def test_silent_robot_starts_with_a_clause():
     class Quiet:
         async def send_text(self, text): pass
     async def go():
-        c = Call(Quiet(), {**config.DEFAULT_MANAGER, "voice": CORAL})
+        c = Call(Quiet(), {**config.DEFAULT_MANAGER, "voice": MARINA})
         for word in "Подскажите заодно, вы сами сеете, или нет? ".split(" "):
             c.speak(word + " ")
         out = [c.tts_queue.get_nowait() for _ in range(c.tts_queue.qsize())]
@@ -237,10 +218,17 @@ async def swap_talk(query, to, at=1.5):
     return events, bytes(audio), time.monotonic() - t0
 
 
-def test_voice_is_swapped_during_the_call():
-    _, audio, _ = asyncio.run(swap_talk("?voice=" + CORAL, "gemini:Kore"))
-    assert abs(freq(audio) - 660) < 3 and abs(freq(audio[-48000:]) - 440) < 3      # начал GPT, продолжил Google
-    paid = len(fakes.TUNNEL["said"])
-    assert paid == 1
-    _, audio, _ = asyncio.run(swap_talk("", CORAL))
-    assert abs(freq(audio) - 440) < 3 and abs(freq(audio[-48000:]) - 660) < 3 and len(fakes.TUNNEL["said"]) > paid
+def test_voice_is_swapped_during_the_call(monkeypatch):
+    """Голос сменили на ходу: разговор продолжается с того же места, а зовут робота уже по-другому."""
+    monkeypatch.setenv("YANDEX_API_KEY", "SECRET-Y")
+    events, audio, _ = asyncio.run(swap_talk("", "yandex:sofia:casual"))
+    assert abs(freq(audio) - 880) < 3 and abs(freq(audio[-48000:]) - 550) < 3      # начал ElevenLabs, продолжил Яндекс
+    assert [e["name"] for e in events if e["type"] == "name"] == ["Анна"] and "тоннах" in last_call()["transcript"][-1]["text"]
+    _, audio, _ = asyncio.run(swap_talk("?voice=yandex:sofia:casual", VOICE))
+    assert abs(freq(audio) - 550) < 3 and abs(freq(audio[-48000:]) - 880) < 3
+
+
+def test_voice_without_a_key_is_not_switched_to():
+    events, audio, _ = asyncio.run(swap_talk("", "yandex:sofia:casual"))
+    note = next(e for e in events if e["type"] == "voice")
+    assert "Нет ключа Яндекс" in note["text"] and note["id"] == VOICE and abs(freq(audio[-48000:]) - 880) < 3

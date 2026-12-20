@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import actions, auth, catalog, config, dialer, draft, extract, gem, greeting, lexicon, live, lively, mind, profile, services, sheet, sim, speech, spend, store, stt, tunnel
+from . import actions, auth, catalog, config, dialer, draft, extract, gem, lexicon, live, lively, mind, profile, services, sheet, sim, speech, spend, store, stt, tunnel
 from .call import Call
 from .links import CallError
 
@@ -31,21 +31,12 @@ def background(coro):
     job.add_done_callback(jobs.discard)
 
 
-async def prepare(m: dict):
-    """Приветствие от каждого имени и короткие фразы голосом кампании записываем до звонка."""
-    hello, names = m["greeting"], config.names(m, config.voice(m["voice"])["gender"])
-    for i, name in enumerate(names if config.NAME in hello else names[:1]):
-        await greeting.prepare({**m, "greeting": hello.replace(config.NAME, name)}, [] if i else lively.phrases(m))
-
-
 @asynccontextmanager
 async def lifespan(_):
     store.recover()
     services.load()
     for cid in store.unfinished():      # сервер перезапустили посреди разбора
         background(extract.process(cid))
-    for x in store.list_managers():
-        background(prepare(store.get_manager(x["id"])))
     background(gem.refresh())
     background(dialer.loop())
     yield
@@ -113,24 +104,24 @@ async def look_up(service):
 
 
 def voice_card(v, ready, talk) -> dict:
-    """Голос для страницы: чем его послушать и сколько стоит минута. talk — цена самого разговора, озвучка сверх того."""
+    """Голос для страницы: чем его послушать и сколько стоит минута. talk — цена ответов и распознавания, озвучка сверх того."""
     card = {k: v[k] for k in ("id", "provider", "name", "gender", "note", "top")}
-    card.update(foreign_sample=bool(v.get("foreign_sample")), ready=ready["gemini"] and ready[v["provider"]], has_phone=bool(v["phone"]), own=bool(v.get("own")), per_min=talk, listen="clean", link=v.get("link", ""))
-    if v["provider"] != "gemini":
-        card.update(per_min=talk + services.per_min(v["model"], spend.CHARS_PER_MIN), model=services.MODELS[v["model"]]["name"])
-        if not v["sample"] and not card["link"]:
-            card.update(listen="own", has_sample=speech.sample_file(v).is_file(), sample_rub=spend.price(v["model"], len(speech.sample_text(v))))
+    card.update(foreign_sample=bool(v.get("foreign_sample")), ready=ready["gemini"] and ready[v["provider"]], has_phone=bool(v["phone"]), own=bool(v.get("own")), listen="clean",
+                per_min=talk + services.per_min(v["model"], spend.CHARS_PER_MIN), model=services.MODELS[v["model"]]["name"])
+    if not v["sample"]:
+        card.update(listen="own", has_sample=speech.sample_file(v).is_file(), sample_rub=spend.price(v["model"], len(speech.sample_text(v))))
     return card
 
 
 @app.get("/api/voices")
-async def voices():
-    ready, talk = {p: bool(config.key_for(p)) for p in config.KEY_NAMES}, gem.per_min()
-    quick = mind.per_min() if mind.pick({}) else talk      # отдельному голосу отвечает быстрая текстовая модель
+async def voices(m: str = "default"):
+    ready = {p: bool(config.key_for(p)) for p in config.KEY_NAMES}
+    talk = {k: (mind.per_min(model) if (model := mind.pick({"mind": k})) else gem.per_min()) + (stt.per_min() if ready["yandex"] else 0) for k in config.MIND_MODES}
+    mode = manager_or_404(m)["mind"]
     await asyncio.gather(*(look_up(s) for s in services.SERVICES if s != "yandex" and ready[s] and store.setting("voices:" + s) is None))
-    out = [voice_card(v, ready, talk if v["provider"] == "gemini" else quick) for v in config.VOICE_BY_ID.values()]
+    out = [voice_card(v, ready, talk[mode]) for v in config.VOICE_BY_ID.values()]
     return {"keys": ready, "nets": [{"id": k, "name": name, "about": about, "site": site, "ready": ready[k], "problem": asked.get(k, (0, ""))[1] if ready[k] else ""} for k, (name, about, site) in services.KEYS.items()],
-            "voices": out, "services": [
+            "voices": out, "minds": talk, "services": [
         {"id": s, **{k: x[k] for k in ("name", "site", "about")}, "key": config.KEY_NAMES[s], "ready": ready[s], "model": services.model(s),
          "models": [{"id": i, "name": services.MODELS[i]["name"]} for i in x["models"]], "problem": asked.get(s, (0, ""))[1] if ready[s] else "",
          "per_min": min(services.per_min(i, spend.CHARS_PER_MIN) for i in ([services.model(s)] if x["models"] else {v["model"] for v in config.VOICE_BY_ID.values() if v["provider"] == s})),
@@ -157,13 +148,11 @@ def key_or_404(sid: str) -> str:
 
 
 def key_changed(sid: str):
-    """Новый ключ сразу в деле: приветствия и короткие фразы записываем, не дожидаясь звонка."""
+    """Новый ключ сразу в деле."""
     asked.pop(sid, None)
     if config.key_for(sid):
         if sid == "tunnel":
             background(tunnel.refresh(now=True))
-        for x in store.list_managers() if sid == "gemini" else ():
-            background(prepare(store.get_manager(x["id"])))
 
 
 @app.put("/api/services/{sid}/key")
@@ -253,13 +242,13 @@ def voice_sample(voice_id: str, kind: str):
 # ---------- платные голоса и расходы ----------
 @app.get("/api/stand")
 def stand():
-    """Можно ли сейчас говорить голосами AITUNNEL и что им мешает."""
-    return {"ready": bool(config.key_for("tunnel")), "blocked": spend.blocked()}
+    """Можно ли сейчас звонить: не кончился ли дневной лимит."""
+    return {"blocked": spend.blocked()}
 
 
 def stand_voice(voice_id: str) -> dict:
     voice = config.VOICE_BY_ID.get(voice_id)
-    if not voice or voice["provider"] == "gemini":
+    if not voice:
         raise HTTPException(404, "Нет такого голоса")
     return voice
 
@@ -341,7 +330,6 @@ async def new_manager(request: Request, m: str = "default"):
 async def manager_from_words(request: Request, m: str = "default"):
     """Кампания по описанию словами. Голос, паузу и расписание берём у открытой кампании."""
     made = await draft.build(str((await body_of(request)).get("text") or ""), manager_or_404(m))
-    background(prepare(store.get_manager(made["id"])))
     background(draft.rehearse_quietly(made["id"]))
     return made
 
@@ -376,7 +364,6 @@ def get_manager(m: str = "default"):
 async def put_manager(request: Request, m: str = "default"):
     manager_or_404(m)
     saved = store.save_manager(await body_of(request), m)
-    background(prepare(saved))
     return {"manager": profile.public(saved)}
 
 
@@ -398,11 +385,8 @@ async def try_word(request: Request, m: str = "default"):
     voice, text = config.voice(man["voice"]), row["word"].rstrip("*") + "."
     try:
         async with sampling:
-            if voice["provider"] == "gemini":
-                pcm = b"".join([p async for p in greeting.stream({**man, "say": [row], "greeting": text}, how=greeting.ASIDE)])
-            else:
-                async with services.client(voice["provider"]) as http:
-                    pcm = b"".join([p async for p in speech.speak(http, voice, lexicon.apply(text, [row]), "sample")])
+            async with services.client(voice["provider"]) as http:
+                pcm = b"".join([p async for p in speech.speak(http, voice, lexicon.apply(text, [row]), "sample")])
     except (CallError, TimeoutError) as e:
         raise HTTPException(409, str(e) or "Голос не ответил, попробуйте ещё раз.") from None
     return Response(speech.wav(speech.scaled(pcm, speech.gain_for(pcm))), media_type="audio/wav")
@@ -425,7 +409,7 @@ def calls(m: str = "default", q: str = ""):
             hit = hit if any(w in extract.norm(hit) for w in want) else ""
         out.append({"hit": hit, **{k: c[k] for k in ("id", "started", "ended", "reason", "metrics", "has_audio")}, "contact": who.get("name") or who.get("phone", ""), "phone": who.get("phone", ""),
                     "stage": r.get("stage") or "", "stage_name": r.get("stage_name", ""), "status": r.get("status", ""), "action": r.get("action", ""), "callback_at": r.get("callback_at"), "refusal": r.get("refusal", "active"), "summary": r.get("summary", ""),
-                    "voice": c["config"]["voice"], "voice_name": config.VOICE_BY_ID.get(c["config"]["voice"], {}).get("name", "—"), "robot": c["config"].get("robot_name", "")})
+                    "voice": c["config"]["voice"], "voice_name": config.voice_name(c["config"]["voice"]), "robot": c["config"].get("robot_name", "")})
     return out
 
 

@@ -3,6 +3,5 @@
 !app
 !run.py
 !requirements.txt
-!Голоса Google
 !Голоса ElevenLabs
 **/__pycache__

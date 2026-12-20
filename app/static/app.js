@@ -39,13 +39,13 @@ async function campaigns() {
 }
 addEventListener("calling", campaigns);      // обзвон включился или закончился
 async function choose(id) {
-  const { manager, models, ears, best_ear } = await api("manager?m=" + encodeURIComponent(id));
+  const { manager, ears, best_ear } = await api("manager?m=" + encodeURIComponent(id));
   S.m = localStorage.campaign = id;
   S.contact = null;
   S.manager = manager;
   S.ears = ears;
   S.bestEar = best_ear;
-  if (!form.model.options.length) initSetup(models, ears, () => { now_(); campaigns(); });
+  if (!form.ear.options.length) initSetup(ears, () => { now_(); campaigns(); });
   fill();
   drafted();
   await campaigns();

@@ -9,7 +9,8 @@ from app.call import Call
 from tests import fakes
 from tests.test_app import last_call, run
 from tests.test_services import ONE, keys, say  # noqa: F401
-from tests.test_spend import CORAL, freq
+from tests.conftest import MARINA
+from tests.test_spend import freq
 from tests.test_tz import swap_talk
 
 YANDEX = ONE["yandex"]
@@ -34,11 +35,6 @@ def test_service_voice_gets_the_whole_answer_at_once(keys):  # noqa: F811
     first = [e["at"] for e in events if e["type"] == "line" and "Понял" in e["text"]]
     assert done[0] - first[0] < 0.5
     assert store._run("SELECT DISTINCT model FROM gem WHERE kind='live'") == [] or gem.PRICES[config.FAST_MODEL]
-
-
-def test_google_voice_keeps_its_own_model():
-    run([(2.5, 3.2)], timeout=5)
-    assert fakes.GEMINI["models"] == [config.DEFAULT_MANAGER["model"]] and not fakes.GEMINI["notes"]
 
 
 def test_silence_around_phrases_is_cut(keys):  # noqa: F811
@@ -71,27 +67,12 @@ def test_fast_model_down_means_old_way(keys):  # noqa: F811
     assert "тоннах" in " ".join(said()) and abs(freq(audio[-48000:]) - 550) < 3 and not [e for e in events if e["type"] == "error"]
 
 
-def test_new_model_learns_what_was_said(keys):  # noqa: F811
-    _, audio, _ = asyncio.run(swap_talk("", YANDEX))
-    assert fakes.GEMINI["models"] == [config.DEFAULT_MANAGER["model"], config.FAST_MODEL]
-    assert abs(freq(audio) - 440) < 3 and abs(freq(audio[-48000:]) - 550) < 3
-    note = fakes.GEMINI["notes"][0]
-    assert note.startswith("[Разговор до этого места.") and "Ты: «Здравствуйте!" in note and len(fakes.GEMINI["notes"]) == 1
-    call = last_call()
-    assert call["reason"] != "Ошибка" and "тоннах" in call["transcript"][-1]["text"]
-    fakes.GEMINI.update(models=[], notes=[])
-    _, audio, _ = asyncio.run(swap_talk("?voice=" + YANDEX, "gemini:Leda"))
-    assert fakes.GEMINI["models"] == [config.FAST_MODEL, config.DEFAULT_MANAGER["model"]]
-    assert fakes.GEMINI["setup"]["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"] == "Leda"
-    assert abs(freq(audio) - 550) < 3 and abs(freq(audio[-48000:]) - 440) < 3
-
-
 def test_fast_text_is_cut_only_where_it_is_safe():
     class Quiet:
         async def send_text(self, text): pass
 
     async def go(*words, voiced=False):
-        c = Call(Quiet(), {**config.DEFAULT_MANAGER, "voice": CORAL})
+        c = Call(Quiet(), {**config.DEFAULT_MANAGER, "voice": MARINA})
         c.model, c.voiced = config.FAST_MODEL, voiced
         for w in words:
             c.speak(w)

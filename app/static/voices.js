@@ -4,17 +4,16 @@ import { rub } from "./spend.js";
 
 const player = $("#player"), form = $("#form");
 const engineOf = (id) => id.split(":")[0];
-const START = { tunnel: { f: "tunnel:gpt-4o-mini-tts:coral", m: "tunnel:gpt-4o-mini-tts:cedar" }, gemini: { f: "gemini:Kore", m: "gemini:Charon" } };
 // порядок показа везде: сначала лучшие по звучанию, потом остальные
-const SHORT = { eleven: "ElevenLabs", cartesia: "Cartesia", yandex: "Яндекс", gemini: "Google", tunnel: "GPT", fish: "Fish Audio", inworld: "Inworld" };
+const SHORT = { eleven: "ElevenLabs", cartesia: "Cartesia", yandex: "Яндекс", inworld: "Inworld" };
 const BEST = ["eleven", "cartesia", "yandex"], place = Object.keys(SHORT);
 const medal = (p) => BEST.includes(p) && el("em", { className: "best", textContent: "Лучший" });
-let paid = {};   // есть ли ключ AITUNNEL и не кончился ли лимит
+let blocked = "";   // почему сейчас нельзя позвонить: кончился дневной лимит
 let sample = null, speaking = null;
 export const find = (id) => S.voices.find((v) => v.id === id);
 
 export async function loadVoices() {
-  ({ voices: S.voices, keys: S.keys, nets: S.nets, services: S.services } = await api("voices"));
+  ({ voices: S.voices, keys: S.keys, nets: S.nets, services: S.services, minds: S.minds } = await api(withM("voices")));
   $("#keys").hidden = S.keys.gemini;
   $("#keys").replaceChildren("Для разговора нужен ключ Gemini. ", el("a", { href: "#setup/keys", textContent: "Вставить ключ" }));
   services();
@@ -125,14 +124,14 @@ function row(v) {
   }, "link drop");
   return el("div", { className: "row" + (picked ? " sel" : "") }, play, el("p", {}, el("b", { textContent: v.name }), el("span", { textContent: note }), drop), use);
 }
-const perMin = (p) => { const of = S.voices.filter((v) => v.provider === p).map((v) => v.per_min); return of.length ? "Около " + rub(Math.min(...of), 1) + " за минуту разговора" : ""; };
+const cheapest = (p) => Math.min(...S.voices.filter((v) => v.provider === p).map((v) => v.per_min));
 // подпись над голосами сервиса: цена вместе с ответами робота и чего не хватает
 const hint = (p) => {
-  const key = (S.services.find((s) => s.id === p) || {}).key;
-  if (p !== "tunnel" && key && !S.keys[p]) return S.voices.some((v) => v.provider === p && v.listen === "clean") ? "Послушать можно уже сейчас, для разговора нужен ключ" : "Нужен ключ " + SHORT[p];
-  if (p === "gemini") return perMin(p) + ". Озвучка уже в этой цене";
-  if (p === "tunnel") return S.keys.tunnel ? `${perMin(p)}. Образец записывается один раз за ${rub(S.voices.find((v) => v.provider === p)?.sample_rub || 0)}` : "Нужен ключ AITUNNEL";
-  return perMin(p);
+  const of = S.voices.filter((v) => v.provider === p);
+  if (!S.keys[p]) return of.some((v) => v.listen === "clean") ? "Послушать можно уже сейчас, для разговора нужен ключ" : "Нужен ключ " + SHORT[p];
+  if (!of.length) return "";
+  const least = place.every((x) => !S.keys[x] || cheapest(x) >= cheapest(p));
+  return `Около ${rub(cheapest(p), 1)} за минуту разговора${least ? ", дешевле всех" : ""}`;
 };
 const opened = new Set();
 export function list() {
@@ -166,35 +165,34 @@ document.querySelectorAll(".filters .seg").forEach((seg) => seg.onclick = (e) =>
 $("#search").oninput = (e) => { filter.text = e.target.value; list(); };
 
 // ---------- переключатель на пробном звонке ----------
-// меняет голос кампании; GPT и Google видны всегда, остальные после подключения
+// меняет голос кампании. Видны подключённые сервисы и тот, которым кампания говорит сейчас
 export async function loadStand() {
   try {
     let m;
-    [paid, m] = await Promise.all([api(withM("stand")), api(withM("manager"))]);
+    [{ blocked }, m] = await Promise.all([api("stand"), api(withM("manager"))]);
     S.ears = m.ears;      // ключ распознавания могли подключить минуту назад
     S.bestEar = m.best_ear;
   } catch { return; }
   engine();
 }
-const same = (v) => v.gender === "m" ? "мужской" : "женский";
 export function engine(problem) {
   const on = engineOf(S.manager.voice), busy = !!S.talk, pick = $("#stand-voice"), play = $("#stand-play"), chosen = find(S.manager.voice);
-  $("#engine").replaceChildren(...Object.keys(SHORT).filter((p) => ["tunnel", "gemini", on].includes(p) || S.voices.some((v) => v.provider === p && v.ready)).map((p) => {
+  $("#engine").replaceChildren(...Object.keys(SHORT).filter((p) => p === on || S.voices.some((v) => v.provider === p && v.ready)).map((p) => {
     const it = p === (speaking || on), b = el("button", { type: "button", textContent: SHORT[p], className: it ? "on" : "" });
     b.dataset.v = p;
     b.setAttribute("aria-pressed", it);
     return b;
   }));
   pick.replaceChildren(...["f", "m"].map((g) => el("optgroup", { label: g === "f" ? "Женские" : "Мужские" },
-    S.voices.filter((v) => v.provider === on && v.gender === g && (v.ready || v.id === S.manager.voice)).map((v) => el("option", { value: v.id, textContent: `${v.name}, ${on === "gemini" || on === "tunnel" ? same(v) : v.note}` })))));
+    S.voices.filter((v) => v.provider === on && v.gender === g && (v.ready || v.id === S.manager.voice)).map((v) => el("option", { value: v.id, textContent: `${v.name}, ${v.note}` })))));
   pick.value = S.manager.voice;
   pick.disabled = busy;
   play.hidden = !chosen || busy;
   if (chosen) player_(play, chosen, "clean", label(chosen));
   mark();
-  const cost = chosen?.per_min ? `Минута разговора около ${rub(chosen.per_min, 1)}. ` : "", lack = chosen && !chosen.ready && on !== "gemini";
-  const text = problem || (busy ? "Переключить можно прямо во время разговора" : cost + (on === "gemini" ? "Отвечает быстрее всех."
-    : lack ? "Ключ не найден, поэтому заговорит Google." : on === "tunnel" ? paid.blocked || "Когда дневной лимит кончится, договорит Google." : "Если сервис не ответит, договорит Google."));
+  const cost = chosen?.per_min ? `Минута разговора около ${rub(chosen.per_min, 1)}. ` : "", lack = chosen && !chosen.ready;
+  const text = problem || (busy ? "Переключить можно прямо во время разговора" : blocked ? blocked + " Поднять его можно на странице «Расходы»."
+    : lack ? "Ключ не найден, поэтому заговорит другой подключённый голос." : cost + "Если сервис не ответит, договорит другой голос.");
   $("#stand-note").className = problem ? "hint err" : "hint";
   $("#stand-note").textContent = text;
 }
@@ -211,9 +209,8 @@ async function choose(id) {
 $("#engine").onclick = (e) => {
   const to = e.target.closest("button")?.dataset.v, gender = find(S.manager.voice)?.gender || "f";
   if (!to || to === (speaking || engineOf(S.manager.voice))) return;
-  if (to === "tunnel" && !paid.ready) return engine("Для голосов GPT вставьте ключ AITUNNEL в настройках");
   const kept = localStorage[`voice-${to}-${gender}`], of = S.voices.filter((v) => v.provider === to && v.ready);
-  choose(engineOf(S.manager.voice) === to ? S.manager.voice : find(kept) ? kept : START[to]?.[gender] || (of.find((v) => v.gender === gender) || of[0]).id);
+  choose(engineOf(S.manager.voice) === to ? S.manager.voice : find(kept) ? kept : (of.find((v) => v.gender === gender) || of[0]).id);
 };
 $("#stand-voice").onchange = (e) => choose(e.target.value);
 
@@ -247,5 +244,5 @@ for (const [id, key] of [["#room", "value"], ["#tempo", "value"], ["#nods", "che
     try { await save({ [name]: e.target[key] }); form[name][key] = e.target[key]; lively(); } catch (err) { lively(err.message); }
   };
 }
-// сервер сам перешёл на голос Google либо разговор закончился
-export function heard(name) { speaking = name; engine(); }
+// сервер сам перешёл на голос другого сервиса либо разговор закончился
+export function heard(id) { speaking = id && engineOf(id); engine(); }

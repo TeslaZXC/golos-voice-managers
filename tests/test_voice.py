@@ -6,11 +6,11 @@ import httpx
 import numpy as np
 import pytest
 
-from app import config, greeting, lexicon, lively, services, store
+from app import config, lexicon, services, store
 from app.audio import OUT_RATE, Stretch
 from app.tempo import ASKED, FAST, SLOW, Manner, syllables
 from tests import fakes
-from tests.conftest import BASE
+from tests.conftest import BASE, VOICE
 from tests.test_app import last_call, put, run
 from tests.test_services import ONE, keys  # noqa: F401
 
@@ -22,8 +22,8 @@ def test_words_are_said_as_written_in_the_dictionary():
     say = lambda t, s="yandex": lexicon.for_service(s, lexicon.apply(t, WORDS))      # noqa: E731
     assert say("В КФХ озимая, озимых нет") == "В ка-эф-х+а оз+имая, оз+имых нет"
     assert say("новая  Елань, озеро") == "Новая Ел+ань, +озеро" and say("приозерное КФХЛ") == "приозерное КФХЛ"      # внутри чужого слова не меняем
-    assert say("кфх", "cartesia") == say("кфх", "tunnel") == "ка-эф-ха\u0301"
-    assert say("кфх", "fish") == say("кфх", "eleven") == say("кфх", "inworld") == "ка-эф-ха"
+    assert say("кфх", "cartesia") == "ка-эф-ха\u0301"
+    assert say("кфх", "eleven") == say("кфх", "inworld") == "ка-эф-ха"
     assert [lexicon.stressed(w) for w in ("Анна", "ЗерноТрейд", "КФХ", "15 тонн")] == ["Анна", "ЗерноТрейд", "КФХ", "15 тонн"]      # обычные слова не трогаем
     one = [{"word": "а", "say": "б"}, {"word": "б", "say": "в"}]
     assert lexicon.apply("а б", one) == "б в"      # замена не попадает под другую замену
@@ -47,18 +47,6 @@ def test_dictionary_changes_the_sound_and_not_the_transcript(keys):      # noqa:
     assert "КАК ПРОИЗНОСИТЬ" not in fakes.GEMINI["setup"]["systemInstruction"]["parts"][0]["text"]      # текст ему говорит другой голос
 
 
-def test_google_gets_the_dictionary_as_a_hint():
-    old = {**store.get_manager(), "greeting": "Добрый день!"}
-    put(say=WORDS)
-    run([], timeout=2)
-    prompt = fakes.GEMINI["setup"]["systemInstruction"]["parts"][0]["text"]
-    assert "- КФХ: ка-эф-ха\u0301" in prompt and "- озим…: ози\u0301м" in prompt
-    new = {**old, "say": WORDS}
-    assert greeting.path(new) == greeting.path(old)      # слов из словаря в приветствии нет: записывать заново не надо
-    assert greeting.path({**new, "greeting": "Это КФХ?"}) != greeting.path({**old, "greeting": "Это КФХ?"})
-    assert lively.recorded(new, config.voice("gemini:Charon"), "Угу.") == b""
-
-
 def test_word_can_be_heard_before_saving(keys):      # noqa: F811
     put(voice=ONE["cartesia"]) if httpx.post(f"http://{BASE}/api/services/cartesia/refresh").status_code == 200 else pytest.fail("нет голосов")
     for _ in range(2):
@@ -67,9 +55,6 @@ def test_word_can_be_heard_before_saving(keys):      # noqa: F811
     assert [x["body"]["transcript"] for x in fakes.VOICES["said"]] == ["ка-эф-ха\u0301."]      # второй раз звучит запись
     assert store.get_manager()["say"] == []
     assert httpx.post(f"http://{BASE}/api/manager/say", json={"word": "КФХ"}).status_code == 422
-    put(voice="gemini:Charon")
-    r = httpx.post(f"http://{BASE}/api/manager/say", json={"word": "озим*", "say": "озИм"}, timeout=20)
-    assert r.status_code == 200 and "озим." in fakes.SPOKEN      # в это же время записывается приветствие
 
 
 # ---------- темп ----------
@@ -141,7 +126,7 @@ def test_request_to_speak_slower_works_in_any_mode():
         assert m.listen(text, b"") == "" and m.speed == 1.0
 
 
-@pytest.mark.parametrize("voice", ["gemini:Charon", ONE["yandex"]])
+@pytest.mark.parametrize("voice", [VOICE, ONE["yandex"]])
 def test_slower_answer_in_a_call(monkeypatch, voice):
     monkeypatch.setenv("YANDEX_API_KEY", "SECRET-Y")
     put(voice=voice, ear="auto")
@@ -152,7 +137,7 @@ def test_slower_answer_in_a_call(monkeypatch, voice):
         size.append(len(audio))
         told = [e for e in events if e["type"] == "note"]
     m = last_call()["metrics"]
-    answer = {"gemini:Charon": 2.0}.get(voice, 1.0 * 2)      # столько секунд длится ответ имитации
+    answer = {VOICE: 1.2 * 2}.get(voice, 1.0 * 2)      # столько секунд длится ответ имитации
     longer = (size[1] - size[0]) / 2 / OUT_RATE
     assert m["tempo"] == ASKED and abs(longer - answer * (1 / ASKED - 1)) < 0.12, (longer, m)
     assert len(told) == 1 and told[0]["calm"]

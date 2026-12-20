@@ -27,7 +27,7 @@ def phrases(m: dict) -> list:
 
 def recorded(m: dict, voice: dict, text: str) -> bytes:
     """Готовая запись короткой фразы этим голосом. Пусто — записи ещё нет, тогда просто молчим."""
-    file = greeting.path({**m, "voice": voice["id"], "greeting": text}) if voice["provider"] == "gemini" else speech.path(voice, lexicon.apply(text, m["say"]))
+    file = speech.path(voice, lexicon.apply(text, m["say"]))
     if not file.is_file():
         return b""
     pcm = file.read_bytes()      # короткие слова нейросеть произносит то громко, то тихо: приводим к громкости речи

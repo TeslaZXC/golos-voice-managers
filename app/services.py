@@ -1,6 +1,6 @@
 """Сервисы живых голосов: как их позвать, сколько стоят, какие у них русские голоса.
 
-Чтобы подключить сервис, достаточно вставить его ключ в настройках, раздел «Ключи». Голоса Fish Audio, Яндекса и ElevenLabs
+Чтобы подключить сервис, достаточно вставить его ключ в настройках, раздел «Ключи». Голоса Яндекса и ElevenLabs
 видны сразу, у Cartesia и Inworld список приходит после ключа. Голос из своего аккаунта можно добавить по номеру.
 """
 import base64
@@ -24,13 +24,9 @@ class Refused(CallError):
 TIMEOUT = httpx.Timeout(15, connect=3)
 
 # Цена: rub — за миллион знаков, usd — за миллион знаков, unit — (знаков в блоке, рублей за начатый блок).
-# slow: звук идёт заметно позже текста, поэтому ответ начинаем с короткого записанного слова
 MODELS = {
-    **{k: {"service": "tunnel", "name": v["name"], "rub": v["price"], "slow": True} for k, v in config.TUNNEL_MODELS.items()},
     "yandex-livetts": {"service": "yandex", "name": "Яндекс LiveTTS", "unit": (250, 0.25)},
     "yandex-general": {"service": "yandex", "name": "Яндекс, свой голос", "unit": (250, 0.1626)},
-    "s3-pro-free": {"service": "fish", "name": "Fish Audio S3 Pro, бесплатный", "usd": 0},
-    "s3-pro": {"service": "fish", "name": "Fish Audio S3 Pro", "usd": 30},      # 15 $ за миллион байт, русская буква — два байта
     "sonic-3.6": {"service": "cartesia", "name": "Cartesia Sonic 3.6", "usd": 50},
     "inworld-tts-2": {"service": "inworld", "name": "Inworld TTS 2", "usd": 20},
     "inworld-tts-2-flash": {"service": "inworld", "name": "Inworld TTS 2 Flash", "usd": 15},
@@ -41,9 +37,6 @@ SERVICES = {
     "yandex": {"name": "Яндекс SpeechKit", "url": "https://tts.api.cloud.yandex.net", "env": "YANDEX_TTS_URL",
                "site": "https://aistudio.yandex.ru", "models": [],
                "about": "Серверы в Москве, оплата в рублях, работает без посредников. Новые голоса LiveTTS сделаны для разговора."},
-    "fish": {"name": "Fish Audio", "url": "https://api.fish.audio", "env": "FISH_URL",
-             "site": "https://fish.audio/app/api-keys", "models": ["s3-pro-free", "s3-pro"],
-             "about": "Есть бесплатная модель для проб: хватит одного ключа. Образцы голосов можно слушать уже сейчас."},
     "inworld": {"name": "Inworld", "url": "https://api.inworld.ai", "env": "INWORLD_URL",
                 "site": "https://platform.inworld.ai", "models": ["inworld-tts-2", "inworld-tts-2-flash"],
                 "about": "Очень быстрый, до 70 минут озвучки без оплаты. Список русских голосов появится после ключа."},
@@ -54,12 +47,13 @@ SERVICES = {
                "site": "https://elevenlabs.io/app/settings/api-keys", "models": ["eleven_v4_turbo", "eleven_flash_v2_5"],
                "about": "Самый большой выбор голосов. Из России сервис закрыт: сервер ходит к нему через посредника, но аккаунт могут ограничить."}}
 NAMES = {"tunnel": "AITUNNEL", **{k: v["name"] for k, v in SERVICES.items()}}
+OLD = {"fish": "Fish Audio"}      # сервиса больше нет, а прежние расходы на него показываем
 # Раздел «Ключи» в настройках: для чего нужен каждый ключ и где его взять
-KEYS = {"gemini": ("Google Gemini", "Ведёт разговор, заполняет карточку и говорит голосами Google. Без него звонки не работают", "https://aistudio.google.com/apikey"),
-        "yandex": (NAMES["yandex"], "Распознаёт речь клиента точнее и быстрее Gemini, говорит голосами LiveTTS", SERVICES["yandex"]["site"]),
-        "tunnel": (NAMES["tunnel"], "Голоса GPT и запасные сети распознавания, оплата в рублях", "https://aitunnel.ru"),
+KEYS = {"gemini": ("Google Gemini", "Заполняет карточку после разговора и подхватывает звонок, если Яндекс не отвечает. Без него звонки не работают", "https://aistudio.google.com/apikey"),
+        "yandex": (NAMES["yandex"], "Распознаёт речь, сочиняет ответы быстрее всех и говорит голосами LiveTTS", SERVICES["yandex"]["site"]),
+        "tunnel": (NAMES["tunnel"], "Дешёвая модель для ответов и запасные сети распознавания, оплата в рублях", "https://aitunnel.ru"),
         **{s: (NAMES[s], what, SERVICES[s]["site"]) for s, what in (
-            ("cartesia", "Живые голоса, 20 000 знаков в месяц бесплатно"), ("fish", "Живые голоса, есть бесплатная модель"),
+            ("cartesia", "Живые голоса, 20 000 знаков в месяц бесплатно"),
             ("inworld", "Живые голоса, до 70 минут бесплатно"), ("eleven", "Самый большой выбор голосов, оплата из России затруднена"))}}
 
 
@@ -67,32 +61,21 @@ def owner(name: str) -> str:
     """Кому платят за эту модель, озвучки или распознавания."""
     if name in config.STT_MODELS:
         return config.STT_MODELS[name].get("service", "tunnel")
+    if name in config.RETIRED:
+        return config.RETIRED[name][1]
     return {**config.MINDS, **config.STREAM, **MODELS}.get(name, {"service": "tunnel"})["service"]
+
+
+def title(name: str) -> str:
+    """Название модели для страницы расходов."""
+    if name in config.RETIRED:
+        return config.RETIRED[name][0]
+    return {**MODELS, **config.STT_MODELS, **config.STREAM, **config.MINDS}.get(name, {"name": name})["name"]
 
 
 LIVE = [("sofia", "София", "f", ["casual", "support"]), ("vera", "Вера", "f", ["casual", "support"]), ("irina", "Ирина", "f", ["sales", "support"]),
         ("vasily", "Василий", "m", ["sales", "support"]), ("sergey", "Сергей", "m", ["sales", "support"]), ("denis", "Денис", "m", ["casual", "sales"])]
 ROLES = {"casual": "разговорный тон", "support": "тон поддержки", "sales": "тон продаж"}
-_FISH = "https://platform.r2.fish.audio/tasks/"
-# Голоса, которые Fish Audio придумала сама. В общем списке у них много копий известных людей: для звонков это не годится
-FISH = [("b871e425b6c0442baa5cf73f6c336bbe", "Артём", "m", "чёткий, уверенный", "2026-08-25/4eab6b3b8a3845fc82191e47f887f9e2"),
-        ("2911dfe1c9d54419b24ed8c4a1489355", "Дмитрий", "m", "чёткий, деловой", "2026-08-24/8bca83db75384c7393c6ee01417aaa11"),
-        ("de9a2c99fcee4dfbbaec90327eab36d8", "Егор", "m", "спокойный, простой", "2026-10-27/ee98d161d41148509719e428c8783d5c"),
-        ("3e18ecf10d624b01a936dcc3308e8dfa", "Алексей", "m", "приветливый, живой", "2026-10-27/f950013bf6634927a394ff48b64bcd2f"),
-        ("e2e94a830c6143f3a2ab60e1b0d16aec", "Максим", "m", "ясный, терпеливый", "2026-10-12/854d532a70714048870b5a49e2d0f24f"),
-        ("55ece81d65564775ab448bab3b525599", "Игорь", "m", "тёплый, около 45 лет", "2026-10-12/20686e95701a4b39b4a8731bfc996b85"),
-        ("4c8bbaafa0be4b6bb2cc81bfa84326ef", "Павел", "m", "низкий, тёплый", "2026-10-27/2e9797e0ecbb4b4aaa6c7c2bf41f6fa5"),
-        ("088a0cace47c463ca843112471450105", "Василий", "m", "низкий, за 50", "2026-10-27/0c64d77728f8437cb6efd5a950ecd44a"),
-        ("bf75c2e80b0e441485eeec20330a75fa", "Полина", "f", "чёткая, уверенная", "2026-08-25/678c1897b2c14219b79e7f70c48dcdf9"),
-        ("7adab54c80d34cba8c11463ab1502c9a", "Мария", "f", "чёткая, деловая", "2026-08-24/d4d33b55612a43e78aa0f960b01c959c"),
-        ("6d23d3209d6849e0b24ddae6f734afe9", "Екатерина", "f", "вежливая, голос поддержки", "2026-10-12/f8121f7d180643d6a30ca3543d05bf74"),
-        ("911cdc7841634850ba72d88f5ed8c576", "Кира", "f", "мягкая, приветливая", "2026-10-27/0bb502abcf6f45ae81862dc677f2f55d"),
-        ("34d923cdf67f41b1b53b52c0d12a8786", "Алёна", "f", "мягкая, спокойная", "2026-10-27/671045e60e27433aab20e4848788d09d"),
-        ("a087b73663fa45a1a425634e133f7903", "Татьяна", "f", "энергичная, за 40", "2026-10-27/597073490df14877882c4eaa5cff0e06"),
-        ("eaa6d52cef3348c9b186df4d9f828449", "Надежда", "f", "тёплая, за 50", "2026-10-27/2416ddb44cd44d058ac6d26d3fbf3704"),
-        ("cde09f575c314ecaa801614c94a738af", "Алина", "f", "яркая, дикторская", "2026-10-12/057734e78de3422fa9064e5b99abd0c3")]
-
-
 def entry(service, voice, name, gender, note, **more) -> dict:
     return {"id": f"{service}:{voice}", "provider": service, "voice": voice, "name": name, "gender": gender, "note": note,
             "top": False, "sample": "", "phone": "", "foreign_sample": False, "link": "", **more}
@@ -100,7 +83,6 @@ def entry(service, voice, name, gender, note, **more) -> dict:
 
 BUILT = {
     "yandex": [entry("yandex", f"{v}:{role}", name, g, ROLES[role], model="yandex-livetts", top=True) for v, name, g, roles in LIVE for role in roles],
-    "fish": [entry("fish", v, name, g, note, link=_FISH + at + ".mp3") for v, name, g, note, at in FISH],
     "eleven": [v for v in config.VOICES if v["provider"] == "eleven"], "cartesia": [], "inworld": []}
 
 
@@ -119,6 +101,15 @@ def load():
             del config.VOICE_BY_ID[old]
         for v in [*BUILT[service], *(store.setting("voices:" + service) or []), *(store.setting("own:" + service) or [])]:
             config.VOICE_BY_ID[v["id"]] = {"link": "", **v, "model": v.get("model") if service == "yandex" else model(service)}
+
+
+SPARES = ("yandex", "inworld", "cartesia", "eleven")      # кто заменит отказавший голос: сначала те, что ближе и дешевле
+
+
+def spare(voice: dict, broken=()) -> dict | None:
+    """Похожий голос другого подключённого сервиса: того же пола, а если такого нет, любой."""
+    ready = [v for s in SPARES if s not in broken and config.key_for(s) for v in config.VOICE_BY_ID.values() if v["provider"] == s and not v.get("own") and not v.get("foreign_sample")]
+    return next((v for v in ready if v["gender"] == voice["gender"]), ready[0] if ready else None)
 
 
 def choose(service, name):
@@ -175,9 +166,6 @@ def request(v: dict, text: str, before="") -> tuple:
     """Адрес, заголовки и тело запроса на озвучку."""
     service, key = v["provider"], config.key_for(v["provider"])
     text = lexicon.for_service(service, text)
-    if service == "tunnel":
-        return (base(service) + "/audio/speech", {"Authorization": "Bearer " + key},
-                {"model": v["model"], "input": text, "voice": v["voice"], "response_format": "pcm"})
     url = base(service)
     if service == "yandex":
         voice, _, role = v["voice"].partition(":")
@@ -186,9 +174,6 @@ def request(v: dict, text: str, before="") -> tuple:
                 {"text": text, "hints": [{"voice": voice}, *([{"role": role}] if role else [])], "loudnessNormalizationType": "LUFS", "unsafeMode": True,
                  "outputAudioSpec": {"rawAudio": {"audioEncoding": "LINEAR16_PCM", "sampleRateHertz": str(RATE)}},
                  **({"model": "livetts"} if v["model"] == "yandex-livetts" else {})})
-    if service == "fish":
-        return (url + "/v1/tts", {"Authorization": "Bearer " + key, "model": v["model"]},
-                {"text": text, "reference_id": v["voice"], "format": "pcm", "sample_rate": RATE, "latency": "low", "language": "ru"})
     if service == "cartesia":
         return (url + "/tts/sse", {"Authorization": "Bearer " + key, "Cartesia-Version": "2026-08-14"},
                 {"model_id": v["model"], "transcript": text, "voice": {"id": v["voice"]}, "language": "ru",
@@ -211,7 +196,7 @@ def piece(obj: dict) -> bytes:
 
 async def sound(service, response):
     """Куски звука из ответа: либо сам звук, либо поток сообщений JSON, по одному или вперемешку с «data:»."""
-    if service in ("tunnel", "fish", "eleven"):
+    if service == "eleven":
         async for chunk in response.aiter_bytes():
             yield chunk
         return
@@ -234,15 +219,13 @@ async def sound(service, response):
 def error(service: str, code: int, detail="") -> str:
     name, detail = NAMES[service], detail.lower()
     if "quota" in detail or code == 402 and service != "eleven":
-        return {"tunnel": "На балансе AITUNNEL или в бюджете ключа кончились деньги.",
-                "fish": "На балансе Fish Audio пусто. Выберите в «Голосах» бесплатную модель или пополните счёт."}.get(service, f"У {name} кончился лимит или деньги.")
+        return f"У {name} кончился лимит или деньги."
     if code == 402 or "paid_plan" in detail or "subscription" in detail:
         return f"Этот голос {name} через API работает только на платном тарифе."
     if code == 401:
         return f"{name} не принял ключ. " + "Вставьте его заново в настройках, раздел «Ключи»."
     if code == 403:
-        return {"yandex": "Яндекс не пустил ключ: сервисному аккаунту нужна роль ai.speechkit-tts.user.",
-                "tunnel": "Ключу AITUNNEL не разрешена эта модель."}.get(service, f"{name} отказал ключу в доступе.")
+        return "Яндекс не пустил ключ: сервисному аккаунту нужна роль ai.speechkit-tts.user." if service == "yandex" else f"{name} отказал ключу в доступе."
     if code == 404 or "voice_not_found" in detail:
         return f"{name} не нашёл этот голос или модель."
     if code == 429:
@@ -253,7 +236,7 @@ def error(service: str, code: int, detail="") -> str:
 # ---------- проверка ключа ----------
 async def check(service) -> int:
     """Работает ли ключ. Спрашиваем то, за что не берут денег. Возвращает, сколько голосов он открыл."""
-    if service in ("cartesia", "fish", "inworld", "eleven"):
+    if service in ("cartesia", "inworld", "eleven"):
         return await fetch(service)
     key, proxy = config.key_for(service), net.routes()[0] or None if service == "gemini" else None
     try:
@@ -289,7 +272,6 @@ async def fetch(service) -> int:
     key, url = config.key_for(service), base(service)
     ask = {"cartesia": ("/voices", {"language": "ru", "limit": 100}, {"Authorization": "Bearer " + key, "Cartesia-Version": "2026-08-14"}),
            "inworld": ("/voices/v1/voices", {"filter": 'lang_code = "ru"', "pageSize": 200}, {"Authorization": "Basic " + key}),
-           "fish": ("/model", {"self": "true", "page_size": 100}, {"Authorization": "Bearer " + key}),
            "eleven": ("/v1/voices", {}, {"xi-api-key": key})}.get(service)
     if not ask or not key:
         return 0
@@ -302,13 +284,12 @@ async def fetch(service) -> int:
         raise (Refused if r.status_code in (400, 401, 403) else CallError)(error(service, r.status_code, r.text[:300]))
     try:
         data, out = r.json(), []
-        for x in data.get("data") or data.get("voices") or data.get("items") or []:
-            if service == "eleven" and x.get("category") == "premade" or service == "fish" and x.get("state") != "trained":
+        for x in data.get("data") or data.get("voices") or []:
+            if service == "eleven" and x.get("category") == "premade":
                 continue
-            tags = {str(t).lower() for t in x.get("tags") or []}
-            gender = _gender(x.get("gender") or (x.get("labels") or {}).get("gender") or ("female" if "female" in tags else "male" if "male" in tags else "")) or "f"
-            voice = x.get("id") or x.get("voiceId") or x.get("voice_id") or x.get("_id")
-            name = str(x.get("displayName") or x.get("name") or x.get("title") or voice)[:40]
+            gender = _gender(x.get("gender") or (x.get("labels") or {}).get("gender")) or "f"
+            voice = x.get("id") or x.get("voiceId") or x.get("voice_id")
+            name = str(x.get("displayName") or x.get("name") or voice)[:40]
             note = str(x.get("tagline") or x.get("description") or "")[:80] or "без описания"
             if voice and f"{service}:{voice}" not in {v["id"] for v in BUILT[service]}:
                 out.append(entry(service, str(voice), name, gender, note))
@@ -317,3 +298,6 @@ async def fetch(service) -> int:
     store.set_setting("voices:" + service, out)
     load()
     return len(out)
+
+
+config.VOICE_BY_ID.update({v["id"]: {"link": "", **v, "model": v.get("model") or SERVICES[s]["models"][0]} for s, have in BUILT.items() for v in have})      # голоса из своих аккаунтов добавит load

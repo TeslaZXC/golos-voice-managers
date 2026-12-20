@@ -131,20 +131,19 @@
         <div id="branches" class="editor"></div>
         <label>Ответы на возражения<textarea name="objections" rows="5" maxlength="8000"></textarea></label>
         <label>Манера речи<textarea name="style" rows="2" maxlength="2000"></textarea></label>
-        <div class="three">
+        <div class="two">
           <label>Пауза перед ответом, мс<input name="pause_ms" type="number" min="100" max="1500" step="50"></label>
           <label>Сброс при тишине, с<input name="silence_hangup_s" type="number" min="7" max="60"></label>
-          <label>Модель Gemini<select name="model"></select></label>
         </div>
         <div class="two">
           <label>Фон, когда все молчат<select name="room"><option value="room">Комната</option><option value="office">Офис</option><option value="">Тишина</option></select></label>
           <label class="check"><input name="nods" type="checkbox"> Говорить «угу» и «так», пока клиент рассказывает и пока готовится ответ</label>
         </div>
         <div class="two">
-          <label>Кто сочиняет ответ<select name="mind"><option value="auto">Быстрая модель Яндекса</option><option value="gemini">Gemini Live</option></select></label>
+          <label>Кто сочиняет ответ<select name="mind"><option value="auto">Самая быстрая: Qwen у Яндекса</option><option value="thrifty">Самая дешёвая: DeepSeek</option><option value="gemini">Gemini Live</option></select></label>
           <label>Кто распознаёт речь<select name="ear"></select></label>
         </div>
-        <p class="hint">Быстрая модель думает 0,1–0,3 секунды и стоит дешевле Gemini Live. Она работает с отдельными голосами, когда речь распознаёт Яндекс. Голосам Google всегда отвечает Gemini Live, он же подхватит разговор, если быстрая модель откажет.</p>
+        <p id="mind-note" class="hint" role="status"></p>
         <p class="hint">«Автоматически» берёт лучшее из подключённых. Яндекс распознаёт речь, пока человек говорит, поэтому робот отвечает уже на точный текст. После разговора запись прослушивается ещё раз, и расшифровка поправляется.</p>
         </section>
         <section class="panel glass">

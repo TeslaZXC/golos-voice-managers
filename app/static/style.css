@@ -368,7 +368,7 @@ summary{cursor:pointer}
 
 /* ---------- голоса ---------- */
 .filters{display:flex;flex-wrap:wrap;gap:12px;align-items:center}.filters .seg{max-width:100%;overflow-x:auto;scrollbar-width:none}.filters .seg button{flex:none}
-#services{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
+#services{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr));gap:12px}
 .svc{display:grid;gap:10px;align-content:start;padding:16px 18px;border-radius:18px;background:var(--well);font-size:14px;line-height:20px}
 .svc h3{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin:0;font:600 16px/22px var(--head)}
 .svc h3 b{display:flex;flex-wrap:wrap;gap:4px 8px;font-weight:600}.svc h3 .best{margin:0}.svc h3 span{flex:none;font:400 13px/18px var(--text);color:var(--muted)}.svc.on h3 span{color:var(--green-ink);font-weight:600}

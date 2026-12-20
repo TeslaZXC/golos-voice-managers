@@ -63,7 +63,8 @@ def test_bot_fades_at_a_quiet_place():
 def test_nod_over_robot_does_not_stop_it():
     """«Угу» посреди фразы: робот продолжает. «Нет» такой же длины: замолкает."""
     fakes.HEARD["text"] = "Угу."
-    put(voice="gemini:Puck", ear="nova-3")
+    fakes.VOICES["eleven"] = 2000
+    put(ear="nova-3")
     events, _ = run([(0.2, 0.44)], timeout=3)
     assert fakes.HEARD["sent"] == 1 and not [e for e in events if e["type"] == "interrupted"]
     assert not last_call()["transcript"][0].get("cut")
@@ -84,7 +85,7 @@ def test_second_ear_corrects_journal_and_robot():
     assert len(fakes.GEMINI["notes"]) == 1 and "Пятнадцать тонн зерна." in fakes.GEMINI["notes"][0]
     assert c["metrics"]["fixed"] == 2 and len(c["metrics"]["ear_ms"]) == 2
     rows = [dict(r) for r in store._run("SELECT * FROM spend")]
-    assert [(r["kind"], r["model"], r["rub"], r["exact"]) for r in rows] == [("hear", "nova-3", 0.02, 1)] * 2
+    assert [(r["kind"], r["model"], r["rub"], r["exact"]) for r in rows if r["kind"] == "hear"] == [("hear", "nova-3", 0.02, 1)] * 2
     assert net("tunnel")["kinds"]["hear"] == pytest.approx(0.04)
 
 
@@ -99,7 +100,8 @@ def test_phrase_gemini_missed_is_kept():
 
 
 def test_without_money_gemini_text_stays():
-    spend.set_limits({"day": 0})
+    spend.set_balance(20.01)      # деньги на AITUNNEL кончились, а голос платит из своего кошелька
+    fakes.TUNNEL["balance"] = 20.01
     fakes.HEARD["text"] = "не должно прийти"
     put(ear="nova-3")
     run([(4, 5)], timeout=8)

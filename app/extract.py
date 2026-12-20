@@ -182,6 +182,16 @@ def stems(t) -> set:
     return {w[:4] for w in norm(t).split() if len(w) > 2}
 
 
+def bones(t) -> set:
+    """Первая буква и согласные: «овёс» и «овса», «рожь» и «ржи» — одно слово, хотя начинаются по-разному."""
+    return {b for w in norm(t).split() if len(w) > 2 and len(b := w[0] + re.sub("[аеиоуыэюяйьъ]", "", w)) > 2}
+
+
+def related(a, b) -> bool:
+    """Есть ли в двух текстах одно и то же слово, пусть и в разных формах."""
+    return bool(stems(a) & stems(b) or bones(a) & bones(b))
+
+
 def proof(lines, raw):
     """Находит строку, которая подтверждает значение. Возвращает (номер, источник, текст для сверки)."""
     quote, n = norm(raw.get("quote")), raw.get("line")
@@ -203,6 +213,15 @@ def proof(lines, raw):
     return None
 
 
+def agreed(lines, n) -> int:
+    """Строка, где клиент согласился с этим числом: робот назвал его сам, а в прежних словах клиента оно расслышано иначе."""
+    for i in range(len(lines) - 1, 0, -1):
+        robot, client = lines[i - 1], lines[i]
+        if robot["who"] == "bot" and client["who"] == "user" and YES.match(client["text"]) and not numbers(client["text"]) and n in numbers(robot["text"]):
+            return i + 1
+    return 0
+
+
 def cell(col, raw, lines):
     """Значение столбца или причина, почему ему нельзя верить."""
     value = str(raw.get("value") or "").strip()
@@ -214,7 +233,9 @@ def cell(col, raw, lines):
     line, source, said = found
     if col["type"] == "number":
         n = parse(value)
-        if n is None or n not in numbers(said):
+        if n is not None and n not in numbers(said) and (yes := agreed(lines, n)):
+            line, source = yes, "client"
+        elif n is None or n not in numbers(said):
             return None, f"{col['name']}: «{value}» не совпадает со словами клиента"
         value = int(n) if n == int(n) else n
     elif col["type"] == "choice":
@@ -234,7 +255,7 @@ def cell(col, raw, lines):
         if not (at := moment(value)):
             return None, f"{col['name']}: «{value}» не похоже на дату и время"
         value = at.strftime("%Y-%m-%dT%H:%M")
-    elif not stems(value) & stems(said) and not (numbers(value) & numbers(said)):
+    elif not related(value, said) and not (numbers(value) & numbers(said)):
         return None, f"{col['name']}: «{value}» нет в словах клиента"
     elif col["type"] == "person" and source == "client" and not introduced(value, line, lines):
         return None, None      # никто не представлялся: пусто лучше, чем случайное слово
@@ -292,7 +313,7 @@ def shared_numbers(m, items, lines) -> list:
                 groups.setdefault((v["line"], v["value"]), []).append(i)
         for (n, value), who in groups.items():
             about = " ".join(x["text"] for x in lines[max(0, n - 2):n] if x["who"] != "api")
-            named = all((v := items[i - 1]["values"][name]) and stems(v["value"]) & stems(about) for i in who)
+            named = all((v := items[i - 1]["values"][name]) and related(v["value"], about) for i in who)
             if len(who) > 1 and not named and not ALL.search(about):
                 out.append(f"{col['name']}: {value} записано в позиции {', '.join(map(str, who))}, "
                            "но клиент не сказал, что это для всех")

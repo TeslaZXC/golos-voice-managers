@@ -5,8 +5,9 @@ import time
 
 import pytest
 
-from app import config, mind, spend, store, stream, stt
+from app import config, mind, notes, spend, store, stream, stt
 from tests import fakes
+from tests.conftest import VOICE
 from tests.test_app import last_call, put, run
 from tests.test_quick import by_turn, said
 from tests.test_spend import freq
@@ -42,8 +43,7 @@ def test_text_model_answers_and_gemini_stays_out():
     _, audio = run([(2.5, 3.2), (6.2, 7.0)], timeout=10)
     assert not fakes.GEMINI["models"] and len(fakes.MIND["asked"]) == 2
     body = fakes.MIND["asked"][0]
-    assert body["model"] == "gpt://folder/qwen3.6-35b-a3b/latest" and body["reasoning_effort"] == "none" and "приходят тебе текстом" in body["messages"][0]["content"]
-    assert body["tools"][0]["function"]["name"] == "end_call" and body["tools"][0]["function"]["parameters"]["type"] == "object"
+    assert body["model"] == "gpt://folder/qwen3.6-35b-a3b/latest" and body["reasoning_effort"] == "none" and "Сначала заметки" in body["messages"][0]["content"] and "tools" not in body      # о конце разговора модель пишет в ответе: так задание короче
     greeting = store.get_manager()["greeting"].replace("{имя}", last_call()["config"]["robot_name"])
     assert talk_of() == [("assistant", greeting), ("user", "пшеница есть"), ("assistant", "Понял, пшеница. Какой объём в тоннах?"), ("user", "сорок тонн")]
     assert said() == ["пшеница есть", "сорок тонн"] and said("bot")[1:] == ["Понял, пшеница. Какой объём в тоннах?", "Записал, сорок тонн. По какой цене?"]
@@ -65,6 +65,43 @@ def test_every_answer_is_paid_and_seen_in_spending():
     assert not spend.blocked("x", 1, "yandex")
 
 
+def test_repeated_reading_is_cheaper():
+    """Начало задания у всех реплик одинаковое, и Яндекс читает его со скидкой: это видно в цене."""
+    fakes.YANDEX["text"], fakes.MIND["cached"] = "пшеница есть", 1500
+    run([(2.5, 3.2)], timeout=6)
+    assert store._run("SELECT rub FROM spend WHERE kind='think'", one=True)["rub"] == pytest.approx((500 * 0.2 + 1500 * 0.05 + 20 * 0.3) / 1000)
+
+
+def test_thrifty_mode_asks_the_cheapest_model():
+    put(mind="thrifty")
+    fakes.YANDEX["text"] = "пшеница есть"
+    run([(2.5, 3.2)], timeout=7)
+    r = store._run("SELECT * FROM spend WHERE kind='think'", one=True)
+    assert fakes.MIND["asked"][0]["model"] == "deepseek-v4-flash" and r["rub"] == 0.015 and r["exact"] and last_call()["metrics"]["mind"] == "deepseek-v4-flash"
+    assert spend.balance()["rub"] == 499.985 and len(said("bot")) == 2
+    fakes.MIND.update(asked=[], fail=500)      # дешёвая отказала: отвечают модели Яндекса, а потом Gemini
+    run([(2.5, 3.2)], timeout=8)
+    assert [x["model"].split("/")[-2] if "/" in x["model"] else x["model"] for x in fakes.MIND["asked"]][-1].startswith("qwen") and len(said("bot")) == 2
+
+
+def test_notes_are_kept_and_not_spoken():
+    """Сказал всё одной фразой: робот записал это себе, вслух заметки не звучат, а в следующий вопрос уходит памятка."""
+    fakes.YANDEX["text"] = by_turn("овёс третий класс триста тонн по двенадцать тысяч с ндс", "самовывоз")
+    fakes.MIND["answers"] = ["<Овёс: Объём=300; Цена=12000; НДС=Включён; Класс=3> Записал. Вывезете сами или доставить?", "<Овёс: Отгрузка=Самовывоз> Понял. Где лежит?"]
+    run([(2.5, 3.2), (6.2, 7.0)], timeout=10)
+    assert said("bot")[1:] == ["Записал. Вывезете сами или доставить?", "Понял. Где лежит?"] and not any("<" in x for x in spoken())
+    first, second = talk_of(0)[-1][1], talk_of(1)[-1][1]
+    assert "Памятка" not in first and second.startswith("самовывоз\n[Памятка. Известно: Овёс — Объём 300") and "третий" not in second.split("Осталось узнать")[1] and "Объём" not in second.split("Осталось узнать")[1]
+    assert talk_of(1)[-2][1].startswith("<Овёс: Объём=300")      # свои заметки модель видит и дальше пишет так же
+
+
+def test_long_talk_costs_the_same():
+    """Модель получает последние реплики, а не весь разговор: старое хранит памятка."""
+    lines = [{"who": ("bot", "user")[i % 2], "text": f"реплика {i}"} for i in range(40)]
+    m = mind.Mind("qwen3.6-35b-a3b", lambda: "Ты робот", lambda: (lines, None), [], memo=notes.Notes(config.DEFAULT_MANAGER))
+    assert [x["content"] for x in m.recent(lines)] == [f"реплика {i}" for i in range(32, 40)]
+
+
 def test_goodbye_hangs_up_by_itself():
     fakes.YANDEX["text"] = "да всё верно"
     fakes.MIND["answers"] = ["Спасибо, менеджер вам позвонит. До свидания!"]      # попрощалась, а трубку положить забыла
@@ -74,10 +111,42 @@ def test_goodbye_hangs_up_by_itself():
 
 def test_hanging_up_without_goodbye_is_not_polite():
     fakes.YANDEX["text"] = "до свидания"
-    fakes.MIND["answers"] = [("", "end_call", {"reason": "всё собрано"})]
+    fakes.MIND["answers"] = ["<конец: всё собрано>"]
     run([(2.5, 3.2)], timeout=12)
-    call = last_call()
-    assert said("bot")[-1] == "Спасибо за разговор, до свидания!" and call["metrics"]["robot_reason"] == "всё собрано"
+    assert len(fakes.MIND["asked"]) == 2 and mind.AGAIN in talk_of()[-1][1]      # просим сказать хоть что-то
+    assert said("bot")[-1] == "Спасибо за разговор, до свидания!" and last_call()["metrics"]["robot_reason"] == "всё собрано"
+
+
+def test_question_does_not_hang_up():
+    """Модель поставила «конец» вместе с вопросом: ждём ответа, трубку не кладём."""
+    fakes.YANDEX["text"] = by_turn("всё сказал", "да верно")
+    fakes.MIND["answers"] = ["Итак, овёс, триста тонн. Всё верно? <конец: договорились>", "Спасибо, до свидания! <конец: договорились>"]
+    events, _ = run([(2.5, 3.2), (7.5, 8.2)], timeout=14)
+    assert said() == ["всё сказал", "да верно"] and events[-1]["type"] == "ended" and last_call()["metrics"]["robot_reason"] == "договорились"
+
+
+def test_answering_machine_gets_no_words():
+    fakes.YANDEX["text"] = "здравствуйте вы позвонили в компанию"
+    fakes.MIND["answers"] = ["<конец: автоответчик>"]
+    run([(2.5, 3.2)], timeout=10)
+    assert len(said("bot")) == 1 and last_call()["metrics"]["robot_reason"] == "автоответчик" and len(fakes.MIND["asked"]) == 1
+
+
+def test_robot_does_not_call_the_person_by_its_own_name():
+    fakes.YANDEX["text"] = "пшеница есть"
+    put(names_f="Ольга")
+    fakes.MIND["answers"] = ["Спасибо, Ольга! Сколько тонн?"]
+    run([(2.5, 3.2)], timeout=6)
+    assert said("bot")[-1] == "Спасибо! Сколько тонн?"
+
+
+def test_noise_repeats_the_question_without_the_model():
+    """Стук оборвал робота: он повторяет последний вопрос сам, а не говорит «не расслышала» и не платит за ответ."""
+    fakes.VOICES["ms"] = 2500
+    fakes.YANDEX["text"] = by_turn("пшеница есть", "")
+    run([(2.5, 3.2), (4.4, 4.9)], timeout=10)
+    assert len(fakes.MIND["asked"]) == 1 and said() == ["пшеница есть"] and last_call()["metrics"]["again"] == 1
+    assert said("bot")[1:] == ["Понял, пшеница. Какой объём в тоннах?", "Понял, пшеница. Какой объём в тоннах?"] or said("bot")[-1] == "Какой объём в тоннах?"
 
 
 def test_answer_waits_for_the_end_of_thought_but_is_ready():
@@ -129,10 +198,12 @@ def test_broken_model_gives_way_to_gemini():
     fakes.MIND["fail"] = 500
     fakes.YANDEX["text"] = by_turn("пшеница есть", "сорок тонн")
     events, _ = run([(2.5, 3.2), (7, 7.8)], timeout=12)
-    assert len(fakes.MIND["asked"]) <= 2 and fakes.GEMINI["models"] == [config.FAST_MODEL]
+    asked = [x["model"].split("/")[-2] for x in fakes.MIND["asked"]]
+    assert list(dict.fromkeys(asked)) == ["qwen3.6-35b-a3b", "qwen4-35b-a3b"] and len(asked) <= 4      # сначала вторая модель Яндекса, потом Gemini
+    assert fakes.GEMINI["models"] == [config.FAST_MODEL]
     assert fakes.GEMINI["texts"][0].startswith("[Разговор до этого места.") and fakes.GEMINI["texts"][0].endswith("пшеница есть") and len(said("bot")) == 3
     assert not [e for e in events if e["type"] == "error"] and not store._run("SELECT 1 FROM spend WHERE kind='think'")      # за отказ не платим
-    assert mind.pick({}) == "qwen4-35b-a3b"      # следующие звонки пробуют другую модель
+    assert mind.pick({}) == ""      # следующие звонки её пока не спрашивают
 
 
 def test_slow_model_is_asked_twice():
@@ -142,15 +213,15 @@ def test_slow_model_is_asked_twice():
     assert len(fakes.MIND["asked"]) == 2 and not fakes.GEMINI["models"] and 700 < last_call()["metrics"]["think_ms"][0] < 1300
 
 
-def test_broken_voice_moves_the_talk_to_google():
-    """У текстовой модели своего голоса нет: когда озвучка отказала, отвечает Gemini своим."""
+def test_broken_voice_keeps_the_model():
+    """Озвучка отказала: говорит другой голос, а отвечает всё та же модель и ничего не забывает."""
     fakes.YANDEX["text"] = by_turn("пшеница есть", "сорок тонн")
     put(greeting="Здравствуйте! Это ЗерноТрейд.")
     run([], timeout=2)      # приветствие записано
     fakes.VOICES["fail"] = {"yandex": 402}
     events, audio = run([(2.5, 3.2), (7, 7.8)], timeout=12)
-    assert [e for e in events if e["type"] == "voice" and e["engine"] == "google"] and fakes.GEMINI["models"] == [config.FAST_MODEL]
-    assert fakes.GEMINI["texts"][0].endswith("пшеница есть") and len(said("bot")) == 3 and abs(freq(audio[-48000:]) - 440) < 3
+    assert next(e for e in events if e["type"] == "voice")["id"].startswith("eleven:") and not fakes.GEMINI["models"]
+    assert len(fakes.MIND["asked"]) == 2 and len(said("bot")) == 3 and abs(freq(audio[-48000:]) - 880) < 3
 
 
 def test_lost_recognition_moves_the_talk_to_gemini():
@@ -159,10 +230,8 @@ def test_lost_recognition_moves_the_talk_to_gemini():
     assert fakes.GEMINI["models"] == [config.FAST_MODEL] and len(fakes.GEMINI["phrases"]) == 2 and said()[0] == "Реплика клиента 1."
 
 
-def test_google_voice_and_setting_keep_gemini():
+def test_setting_keeps_gemini():
     fakes.YANDEX["text"] = "пшеница есть"
-    run([(2.5, 3.2)], timeout=5, query="?voice=gemini:Kore")
-    assert fakes.GEMINI["models"] == [config.DEFAULT_MANAGER["model"]] and not fakes.MIND["asked"]
     put(mind="gemini")
     run([(2.5, 3.2)], timeout=5)
     assert fakes.GEMINI["models"][-1] == config.FAST_MODEL and not fakes.MIND["asked"]
@@ -171,15 +240,17 @@ def test_google_voice_and_setting_keep_gemini():
 
 def test_voice_change_in_the_middle():
     fakes.YANDEX["text"] = "да слушаю"
-    asyncio.run(swap_talk("?voice=gemini:Charon", SOFIA))
-    assert len(fakes.MIND["asked"]) >= 1 and "в женском роде" in json.dumps(fakes.MIND["asked"][0]["messages"], ensure_ascii=False).replace("о себе ", "") and len(talk_of(0)) >= 2
+    asyncio.run(swap_talk("?voice=" + VOICE, SOFIA))
+    assert len(fakes.MIND["asked"]) >= 1 and "О себе говори в женском роде" in fakes.MIND["asked"][0]["messages"][0]["content"] and len(talk_of(0)) >= 2
 
 
 # ---------- что можно произносить ----------
 @pytest.mark.parametrize("parts,want", [
-    (["Понял", ", пше", "ница. ", "Какой объём?"], "Понял, пшеница. Какой объём?"), (["[Перебили", " тебя] Да, ", "слушаю."], " Да, слушаю."),
+    (["Понял", ", пше", "ница. ", "Какой объём?"], "Понял, пшеница. Какой объём?"), (["[Перебили", " тебя] Да, ", "слушаю."], "Да, слушаю."),
     (["**Хорошо**.\n\n", "Цена?"], "Хорошо. Цена?"), (["Ясно. <tool", "_call> {} </tool_call>"], "Ясно. {} "), (["До свидания! ", "end_call(reason", "='всё')"], "До свидания! "),
-    (["Есть 很 пшеница."], "Есть пшеница.")])
+    (["Есть 很 пшеница."], "Есть пшеница."),
+    (["<Овёс: Объём", "=300; НДС=Включён>\n", "Записала. ", "Цена?"], "Записала. Цена?"), (["<Овёс: Объём=300\nЗаписала.", " Цена?"], "Записала. Цена?"), (["<Овёс: Цена=1><Рожь: Цена=2>. ", "Ясно."], "Ясно."),
+    (["До свидания! <конец", ": договорились>"], "До свидания! ")])
 def test_only_words_are_spoken(parts, want):
     clean = mind.Clean()
     assert "".join([clean(p) for p in parts] + [clean("", True)]).replace("  ", " ") == want.replace("  ", " ")
@@ -235,8 +306,10 @@ def test_price_of_a_minute_follows_the_model(monkeypatch):
     def price():
         return {v["id"]: v["per_min"] for v in httpx.get(f"http://{BASE}/api/voices").json()["voices"]}[SOFIA]
     quick = price()
-    monkeypatch.setenv("YANDEX_LLM_URL", "off")
-    assert 4 < quick < price()
+    put(mind="thrifty")
+    cheap = price()
+    put(mind="gemini")
+    assert 2 < cheap < quick < price()
 
 
 def test_time_is_measured():      # страховка от случайных ожиданий в самом адаптере

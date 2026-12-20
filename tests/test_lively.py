@@ -7,19 +7,18 @@ import httpx
 import numpy as np
 import pytest
 
-from app import actions, call, config, greeting, lively, stt, store
+from app import actions, call, config, lively, speech, stt, store
 from app.audio import IN_RATE, Gain, Recorder, rms
 from tests import fakes
-from tests.conftest import BASE
+from tests.conftest import BASE, VOICE
 from tests.test_app import last_call, put, run
 
 BEEP = fakes.tone(300, freq=880)      # вместо записанного «угу»
 
 
-def record(*texts, voice="gemini:Charon"):
-    m = store.get_manager()
+def record(*texts, voice=VOICE):
     for text in texts:
-        file = greeting.path({**m, "voice": voice, "greeting": text})
+        file = speech.path(config.voice(voice), text)
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_bytes(BEEP)
 
@@ -75,15 +74,14 @@ def working():
 def test_phrases_are_recorded_once(monkeypatch):
     monkeypatch.setattr(config, "NODS", ["Угу."])
     monkeypatch.setattr(config, "WAIT", "Секунду.")
-    fakes.SPOKEN.clear()
-    m = {**config.DEFAULT_MANAGER, "actions": working(), "voice": "gemini:Puck", "greeting": "Добрый день, это проверка записи."}
+    m = {**config.DEFAULT_MANAGER, "actions": working()}
     assert lively.phrases(m) == ["Угу.", "Секунду."] and lively.phrases({**m, "nods": False, "actions": []}) == []
-    asyncio.run(greeting.prepare(m, lively.phrases(m)))
-    assert set(fakes.SPOKEN) == {m["greeting"], "Угу.", "Секунду."}
-    said = len(fakes.SPOKEN)
-    asyncio.run(greeting.prepare(m, lively.phrases(m)))
-    voice = config.voice("gemini:Puck")
-    assert len(fakes.SPOKEN) == said and lively.recorded(m, voice, "Угу.") and lively.nod(m, voice, "")[0] == "Угу." and lively.nod(m, voice, "Угу.") == ("", b"")
+    put(actions=working(), nods=True)
+    for _ in range(2):      # записываются рядом с разговором, второй звонок берёт готовое
+        run([], timeout=4)
+        assert [x["text"] for x in fakes.ELEVEN if len(x["text"]) < 10] == ["Угу.", "Секунду."]
+    voice = config.voice(VOICE)
+    assert lively.recorded(m, voice, "Угу.") and lively.nod(m, voice, "")[0] == "Угу." and lively.nod(m, voice, "Угу.") == ("", b"")
 
 
 def slow_action(monkeypatch, seconds):

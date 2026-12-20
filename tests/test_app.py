@@ -9,13 +9,12 @@ import numpy as np
 import pytest
 import websockets
 
-from app import call, config, greeting, main, speech, store
+from app import call, config, main, speech, store
 from app.audio import Recorder, Vad
 from tests import fakes
 
-from tests.conftest import BASE
+from tests.conftest import BASE, MARINA, VOICE as EGOR
 
-EGOR = "eleven:qJBO8ZmKp4te7NTtYgzz"
 
 
 def put(**patch):
@@ -72,29 +71,23 @@ def last_call():
 
 def test_catalog_matches_files():
     data = httpx.get(f"http://{BASE}/api/voices").json()
-    assert sum(v["provider"] == "gemini" for v in data["voices"]) == 30
+    assert {v["provider"] for v in data["voices"]} == {"yandex", "eleven"}      # Google, GPT и Fish Audio убраны, Cartesia и Inworld появятся после ключа
     assert sum(v["provider"] == "eleven" for v in data["voices"]) == 59      # и голос из своего аккаунта
-    assert len({v["id"] for v in data["voices"]}) == len(data["voices"]) == 100 + 12 + 16      # Яндекс и Fish Audio видны до ключа
-    assert [v["name"] for v in data["voices"] if v["provider"] == "tunnel"] == ["Корал", "Марин", "Нова", "Кедр", "Оникс", "Сейдж", "Шиммер", "Эш", "Верс", "Эхо", "Баллад"]
+    assert len({v["id"] for v in data["voices"]}) == len(data["voices"]) == 59 + 12
     for v in data["voices"]:
         if v["listen"] == "own":      # образец записывается по кнопке, он стоит денег
-            assert v["has_sample"] is False and v["sample_rub"] > 0 and v["provider"] in ("tunnel", "yandex", "eleven")
-            continue
-        if v["link"]:
-            assert v["provider"] == "fish" and v["link"].startswith("https://platform.r2.fish.audio/")
+            assert v["has_sample"] is False and v["sample_rub"] > 0 and v["provider"] in ("yandex", "eleven")
             continue
         for kind in ["clean"] + ["phone"] * v["has_phone"]:
             r = httpx.get(f"http://{BASE}/audio/voice/{v['id']}/{kind}")
             assert r.status_code == 200 and len(r.content) > 5000, v["name"]
 
 
-def test_apply_voice_reaches_gemini():
-    assert put(voice="gemini:Leda").json()["manager"]["voice"] == "gemini:Leda"
+def test_female_voice_makes_the_robot_a_woman():
+    assert put(voice=MARINA).json()["manager"]["voice"] == MARINA
     events, audio = run([], timeout=2)
-    speech = fakes.GEMINI["setup"]["generationConfig"]["speechConfig"]
-    assert speech["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"] == "Leda"
     assert "в женском роде" in fakes.GEMINI["setup"]["systemInstruction"]["parts"][0]["text"]
-    assert speech["languageCode"] == "ru-RU" and audio and not fakes.ELEVEN
+    assert audio and fakes.ELEVEN[0]["path"].startswith("/v1/text-to-speech/" + MARINA[7:])
 
 
 def test_settings_apply_without_restart():
@@ -105,7 +98,7 @@ def test_settings_apply_without_restart():
     assert events[-1]["text"].startswith("Добрый день!") if events[-1]["type"] == "line" else True
 
 
-@pytest.mark.parametrize("patch", [{"voice": "gemini:Nobody"}, {"pause_ms": 1}, {"pause_ms": "500"}, {"greeting": " "}, {"hack": 1}, {"goal": "x" * 2001}])
+@pytest.mark.parametrize("patch", [{"voice": "gemini:Kore"}, {"pause_ms": 1}, {"pause_ms": "500"}, {"greeting": " "}, {"hack": 1}, {"goal": "x" * 2001}])
 def test_bad_settings_rejected(patch):
     before = store.get_manager()
     assert put(**patch).status_code == 422
@@ -120,10 +113,10 @@ def test_eleven_voice_speaks_by_sentences():
     assert "qJBO8ZmKp4te7NTtYgzz/stream?output_format=pcm_24000" in fakes.ELEVEN[0]["path"]
     a = np.frombuffer(audio, "<i2").astype(float)
     peak = np.fft.rfftfreq(24000, 1 / 24000)[np.abs(np.fft.rfft(a[:24000])).argmax()]
-    assert abs(peak - 880) < 3   # слышен ElevenLabs, а не звук Gemini (440 Гц)
+    assert abs(peak - 880) < 3   # слышен ElevenLabs, а звук Gemini (440 Гц) выброшен
     assert len(a) % 28800 == 0 and len(a) >= 3 * 28800
     assert all("previous_text" in x for x in fakes.ELEVEN if x["text"] != hello)   # продолжает тем же тоном, что и приветствие
-    assert not fakes.TUNNEL["said"] and last_call()["metrics"]["spent_rub"] > 0      # чужие деньги тоже посчитаны
+    assert last_call()["metrics"]["spent_rub"] > 0
 
 
 def test_full_call_ends_by_robot_and_is_saved():
@@ -138,12 +131,10 @@ def test_full_call_ends_by_robot_and_is_saved():
     assert np.abs(a[:, 0]).max() > 5000 and np.abs(a[:, 1]).max() > 5000
 
 
-@pytest.mark.parametrize("voice", ["gemini:Puck", EGOR])
-def test_greeting_is_recorded_once(voice, monkeypatch):
+def test_greeting_is_recorded_once():
     full = "Здравствуйте, это закупки."
-    put(voice=voice, greeting=full)
-    monkeypatch.setitem(fakes.GEMINI, "lost", 2)    # Gemini не дослал конец текста, звук целый
-    file = greeting.path(store.get_manager()) if voice != EGOR else speech.path(config.voice(EGOR), full)
+    put(greeting=full)
+    file = speech.path(config.voice(EGOR), full)
     file.unlink(missing_ok=True)
     for _ in range(2):
         fakes.ELEVEN.clear()
@@ -153,9 +144,7 @@ def test_greeting_is_recorded_once(voice, monkeypatch):
     assert "Не здоровайся" in fakes.GEMINI["setup"]["systemInstruction"]["parts"][0]["text"]
 
 
-@pytest.mark.parametrize("voice", ["gemini:Puck", EGOR])
-def test_barge_in_cuts_robot(voice):
-    put(voice=voice)
+def test_barge_in_cuts_robot():
     events, audio = run([(0.1, 1.1)], timeout=6)
     c = last_call()
     assert c["transcript"][0]["cut"] is True     # перебили прямо на приветствии
@@ -213,26 +202,32 @@ def test_silence_hangs_up():
     assert events[-1]["reason"] == call.REASONS["silence"] and 7 < took < 12, (took, [(e["type"], round(e["at"], 1)) for e in events])
 
 
-@pytest.mark.parametrize("env,voice,text", [
-    ({"GEMINI_API_KEY": ""}, "gemini:Puck", "Нет ключа Gemini"),
-    ({"GEMINI_API_KEY": "bad"}, "gemini:Puck", "не принял ключ"),
-    ({"GEMINI_API_KEY": "far"}, "gemini:Puck", "страны"),
-    ({"GEMINI_WS_URL": "ws://127.0.0.1:1"}, "gemini:Puck", "Нет связи")])
-def test_errors_are_clear(monkeypatch, env, voice, text):
+@pytest.mark.parametrize("env,text", [
+    ({"GEMINI_API_KEY": ""}, "Нет ключа Gemini"),
+    ({"GEMINI_API_KEY": "bad"}, "не принял ключ"),
+    ({"GEMINI_API_KEY": "far"}, "страны"),
+    ({"GEMINI_WS_URL": "ws://127.0.0.1:1"}, "Нет связи")])
+def test_errors_are_clear(monkeypatch, env, text):
     for k, v in env.items():
         monkeypatch.setenv(k, v)
-    put(voice=voice)
     events, _ = run([], timeout=8)
     assert events[-1]["type"] == "error" and text in events[-1]["text"]
 
 
-@pytest.mark.parametrize("key,text", [("", "нужен ключ ElevenLabs"), ("free", "платном тарифе")])
+@pytest.mark.parametrize("key,text", [("", "Нет ключа ElevenLabs"), ("free", "платном тарифе")])
 def test_voice_trouble_does_not_break_the_call(monkeypatch, key, text):
     monkeypatch.setenv("ELEVENLABS_API_KEY", key)
-    put(voice=EGOR)
+    monkeypatch.setenv("YANDEX_API_KEY", "SECRET-Y")
     events, audio = run([], timeout=4)
-    note = next(e["text"] for e in events if e["type"] == "voice")
-    assert text in note and "голос Google" in note and audio and events[-1]["type"] != "error"
+    note = next(e for e in events if e["type"] == "voice")
+    assert text in note["text"] and "Яндекс" in note["text"] and note["id"].startswith("yandex:") and config.VOICE_BY_ID[note["id"]]["gender"] == "m"
+    assert audio and events[-1]["type"] != "error" and last_call()["transcript"][0]["text"].startswith("Здравствуйте!")
+
+
+def test_no_voice_at_all_is_explained(monkeypatch):
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "")
+    events, _ = run([], timeout=4)
+    assert events[-1]["type"] == "error" and "Нет ключа ElevenLabs" in events[-1]["text"] and "Других подключённых голосов нет" in events[-1]["text"]
 
 
 def test_keys_never_leave_server():
@@ -358,7 +353,7 @@ def test_password_closes_everything(monkeypatch):
     cid = last_call()["id"]
     with httpx.Client(base_url=f"http://{BASE}") as c:
         assert "type=\"password\"" in c.get("/").text
-        for url in ("/api/voices", "/api/manager", "/api/calls", f"/audio/call/{cid}", "/app.js", "/audio/voice/gemini:Puck/clean"):
+        for url in ("/api/voices", "/api/manager", "/api/calls", f"/audio/call/{cid}", "/app.js", "/audio/voice/" + EGOR + "/clean"):
             assert c.get(url).status_code == 401, url
         assert c.put("/api/manager", json={}).status_code == 401
         with pytest.raises(websockets.InvalidStatus):

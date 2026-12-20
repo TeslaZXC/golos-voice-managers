@@ -1,4 +1,4 @@
-"""Озвучка отдельной нейросетью: GPT, Яндекс, Fish Audio, Cartesia, Inworld, ElevenLabs.
+"""Озвучка: Яндекс, Cartesia, Inworld, ElevenLabs.
 
 Каждая фраза оплачивается один раз: запись хранится и дальше звучит из файла. Все голоса приводим
 к одной громкости, чтобы робот не кричал и не шептал после смены голоса.
@@ -23,7 +23,7 @@ log = logging.getLogger("speech")
 PIECE = OUT_RATE // 5 * 2      # 200 мс
 KEEP = 600                     # записанных фраз на диске, около 100 МБ
 SAMPLE = "Здравствуйте! Меня зовут Анна. Скажите, у вас есть сорок тонн пшеницы?"
-LEVEL = 0.2                    # с такой громкостью говорят голоса Google
+LEVEL = 0.2                    # к этой громкости приводим все голоса
 SAMPLE_M = SAMPLE.replace("Анна", "Алексей")
 HEAD, TAIL, COMMA = OUT_RATE // 20, OUT_RATE // 5, OUT_RATE // 12      # сколько тишины оставить перед фразой, после неё и после запятой
 GAINS: dict = {}               # во сколько раз усилить голос; запоминаем по первой фразе
@@ -134,8 +134,7 @@ async def voiced(http: httpx.AsyncClient, voice: dict, text: str, kind, call_id,
     whole, asked = bytearray(), time.monotonic()
     url, headers, body = services.request(voice, spoken(text), before)
     gain, rest = GAINS.get(voice["id"]) or store.setting("gain:" + voice["id"]) or 1.0, b""
-    # медленные голоса дорогие, и ждать их — обычное дело. Остальным вторую попытку даёт net.race: и после сбоя, и вдогонку
-    hurry = kind == "call" and not services.MODELS[voice["model"]].get("slow")
+    hurry = kind == "call"      # вторую попытку даёт net.race: и после сбоя, и вдогонку
 
     async def ask():
         """Запрос до первого звука: (ответ, номер в учёте, остальной звук, первый кусок)."""
@@ -161,8 +160,6 @@ async def voiced(http: httpx.AsyncClient, voice: dict, text: str, kind, call_id,
                 detail = (await r.aread()).decode("utf-8", "replace")[:300]
                 log.warning("%s %s: %s", service, r.status_code, detail)
                 raise CallError(services.error(service, r.status_code, detail))
-            if service == "tunnel":
-                spend.settle(rid, number(r.headers, "cost-rub"), number(r.headers, "balance"))
             while chunk:
                 if not whole and not rest and chunk[:4] == b"RIFF":      # звук с заголовком WAV: играть нужно только сам звук
                     chunk = chunk[chunk.find(b"data") + 8:]
@@ -187,13 +184,6 @@ async def voiced(http: httpx.AsyncClient, voice: dict, text: str, kind, call_id,
         store.set_setting("gain:" + voice["id"], GAINS[voice["id"]])
 
 
-def number(headers, name):
-    try:
-        return float(headers[name])
-    except (KeyError, ValueError):
-        return None
-
-
 def wav(pcm: bytes, rate=OUT_RATE) -> bytes:
     out = io.BytesIO()
     with wave.open(out, "wb") as w:
@@ -205,7 +195,7 @@ def wav(pcm: bytes, rate=OUT_RATE) -> bytes:
 
 
 def sample_text(voice: dict) -> str:
-    return SAMPLE if voice["gender"] == "f" or voice["provider"] == "tunnel" else SAMPLE_M
+    return SAMPLE if voice["gender"] == "f" else SAMPLE_M
 
 
 def sample_file(voice: dict):

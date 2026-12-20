@@ -69,8 +69,9 @@ async def gemini(model=config.MODELS[0], avoid=""):
             await ws.close()
 
 
+SOUND = {"f": "Kore", "m": "Charon"}      # звука мы не слушаем, но без голоса Gemini Live не работает, и пол должен совпасть: от него зависит «понял» или «поняла»
+
+
 def voice_setup(voice: dict) -> dict:
-    # у платных голосов звук Gemini нужен только про запас, но пол должен совпасть
-    name = voice["voice"] if voice["provider"] == "gemini" else config.FREE_VOICE[voice["gender"]].split(":")[1]
     return {"responseModalities": ["AUDIO"], "speechConfig": {
-        "languageCode": "ru-RU", "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": name}}}}
+        "languageCode": "ru-RU", "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": SOUND[voice["gender"]]}}}}

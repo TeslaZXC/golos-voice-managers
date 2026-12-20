@@ -11,7 +11,6 @@ RUN grep -v '^pytest' requirements.txt > run.txt && pip install --no-cache-dir -
 
 COPY app app
 COPY run.py .
-COPY ["Голоса Google", "Голоса Google"]
 COPY ["Голоса ElevenLabs", "Голоса ElevenLabs"]
 
 # программа работает не от root и пишет только в /data

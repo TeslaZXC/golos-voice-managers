@@ -114,7 +114,7 @@ function onTalk(m) {
     if (low) list.scrollTop = list.scrollHeight;
   }
   if (m.type === "spent") $("#m-rub").textContent = rub(m.rub);
-  if (m.type === "voice" || m.type === "note") { $("#voice-note").hidden = false; $("#voice-note").textContent = m.text; $("#voice-note").classList.toggle("calm", !!m.calm); if (m.type === "voice") heard("gemini"); }
+  if (m.type === "voice" || m.type === "note") { $("#voice-note").hidden = false; $("#voice-note").textContent = m.text; $("#voice-note").classList.toggle("calm", !!m.calm); if (m.type === "voice") heard(m.id); }
   if (m.type === "echo") { $("#voice-note").hidden = false; $("#voice-note").textContent = m.text; $("#voice-note").classList.remove("calm"); $("#headset").checked = false; localStorage.headset = "0"; }
   if (m.type === "metric") { seen[m.name]?.push(m.value); meters(); }
   if (m.type === "mic") state(m.ok ? "" : "Микрофон перестал передавать звук. Проверьте, не занят ли он другой программой", !m.ok);

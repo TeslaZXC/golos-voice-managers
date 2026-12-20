@@ -142,13 +142,14 @@ def test_gemini_cost_by_google_prices():
 def test_call_price_includes_gemini(monkeypatch):
     monkeypatch.setitem(fakes.GEMINI, "usage", USE)
     events, _ = run([(2.5, 3.2)], timeout=6)
-    one = gem.cost("gemini-4-live", USE) * gem.rate()
+    one = gem.cost(config.FAST_MODEL, USE) * gem.rate()
     spent = [e["rub"] for e in events if e["type"] == "spent"]
-    assert spent and spent[-1] == pytest.approx(one, abs=1e-3)
+    voice = store._run("SELECT SUM(rub) s FROM spend", one=True)["s"]
+    assert spent and spent[-1] == pytest.approx(one + voice, abs=1e-3) and voice > 0
     assert last_call()["metrics"]["gemini_rub"] == round(one, 2)
     g = httpx.get(f"{API}/spend").json()["google"]
-    live = next(m for m in g["models"] if m["id"] == "gemini-4-live")
-    assert g["today"] >= one and live["requests"] >= 1 and live["peak"] >= 2110 and live["limits"]["tpm"] == 65000
+    live = next(m for m in g["models"] if m["id"] == config.FAST_MODEL)
+    assert g["today"] >= one and live["requests"] >= 1 and live["peak"] >= 2110
 
 
 def test_day_of_limits_starts_at_pacific_midnight():
@@ -162,9 +163,6 @@ def test_day_of_limits_starts_at_pacific_midnight():
     assert datetime.fromtimestamp(s["reset_at"], timezone.utc).hour == 8
 
 
-def test_only_fast_voices_are_offered():
+def test_removed_voices_are_not_offered():
     voices = httpx.get(f"{API}/voices").json()["voices"]
-    assert {v["id"].split(":")[1] for v in voices if v["provider"] == "tunnel"} == {config.GPT}
-    google = [v for v in voices if v["provider"] == "gemini"]
-    assert len(google) == 30 and all(v["per_min"] > 0 and v["has_phone"] for v in google)
-    assert all((config.ROOT / config.VOICE_BY_ID[v["id"]]["sample"]).is_file() for v in google)
+    assert not {"gemini", "tunnel", "fish"} & {v["provider"] for v in voices} and all(v["per_min"] > 0 for v in voices)

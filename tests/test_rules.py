@@ -355,10 +355,10 @@ def test_untouched_grain_script_learns_to_ask_about_storage(tmp_path, monkeypatc
     """Прежний скрипт обновляется сам, а исправленный человеком остаётся как был."""
     new = [c["key"] for c in M["columns"]]
     old = {**json.loads(json.dumps(M)), "script": "Свой план" if own else "прежний", "columns": [c for c in M["columns"] if c["key"] not in ("storage", "condition")], "company": "Нива"}
-    monkeypatch.setattr(store, "GRAIN", {k: hashlib.sha256(json.dumps({**old, "script": "прежний"}[k], ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16] for k in ("script", "columns")})
-    got = store.asks_more(old)
+    monkeypatch.setattr(store, "GRAIN", {k: ("x", hashlib.sha256(json.dumps({**old, "script": "прежний"}[k], ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16]) for k in ("script", "columns")})
+    got = store.newer_script(old)
     assert got["company"] == "Нива" and (got == old) is own
-    assert own or got["script"] == M["script"] and [c["key"] for c in got["columns"]] == new and "гнили" in got["script"] and "сколько уже лежит" in got["script"]
+    assert own or got["script"] == M["script"] and [c["key"] for c in got["columns"]] == new and "гнили" in got["script"] and "один раз" in got["script"].lower()
 
 
 # ---------- кампания файлом ----------

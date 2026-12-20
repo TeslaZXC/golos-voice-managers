@@ -11,6 +11,7 @@ import pytest
 
 from app import config, net, spend, store
 from tests import fakes
+from tests.conftest import BASE
 from tests.test_app import last_call, put, run
 
 
@@ -133,25 +134,24 @@ def test_fast_recognition_is_paid_once(yandex):
 
 
 def test_late_voice_is_asked_twice(monkeypatch):
-    monkeypatch.setenv("FISH_API_KEY", "SECRET-F")
-    voice = next(v["id"] for v in config.VOICE_BY_ID.values() if v["provider"] == "fish")
-    put(voice=voice, greeting="Добрый день!")
+    monkeypatch.setenv("YANDEX_API_KEY", "SECRET-Y")
+    voice = "yandex:sofia:casual"
+    put(voice=voice, greeting="Добрый день!", ear="")
     fakes.VOICES["wait"] = lambda n: 2.5 if fakes.VOICES["said"][n - 1]["body"]["text"].startswith("Понял") and n == first() else 0
 
     def first():
         return next(i for i, x in enumerate(fakes.VOICES["said"], 1) if x["body"]["text"].startswith("Понял"))
     run([(2.5, 3.5)], timeout=8)
     texts = [x["body"]["text"] for x in fakes.VOICES["said"]]
-    assert sum(t.startswith("Понял") for t in texts) == 2 and "free_after" not in last_call()["metrics"]
+    assert sum(t.startswith("Понял") for t in texts) == 2 and "voice_failed" not in last_call()["metrics"]
 
 
 def test_limit_is_told_before_the_call(yandex):
-    """Деньги на сегодня кончились: слушает сам Gemini, и человек знает почему."""
+    """Деньги на сегодня кончились: звонок не начинается, и человек знает почему и что сделать."""
     spend.set_limits({"day": 0.1})
-    events, _ = run([(2.5, 3.5)], timeout=7)
-    note = next(e["text"] for e in events if e["type"] == "note")
-    assert "дневной лимит" in note and "Gemini" in note and not fakes.YANDEX["sent"] and fakes.GEMINI["phrases"]
-    assert "приходят тебе текстом" not in fakes.GEMINI["setup"]["systemInstruction"]["parts"][0]["text"]
+    events, audio = run([(2.5, 3.5)], timeout=4)
+    assert events[-1]["type"] == "error" and "дневной лимит" in events[-1]["text"] and "Расходы" in events[-1]["text"]
+    assert not audio and not fakes.YANDEX["sent"] and not fakes.ELEVEN and httpx.get(f"http://{BASE}/api/stand").json()["blocked"]
 
 
 # ---------- гонка и пути ----------
