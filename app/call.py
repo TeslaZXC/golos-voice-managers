@@ -16,6 +16,7 @@ import logging
 import re
 import time
 import uuid
+from collections import deque
 from contextlib import AsyncExitStack, aclosing
 from difflib import SequenceMatcher
 from statistics import median
@@ -46,6 +47,7 @@ OPENING = re.compile(r"^(.{18,}?),\s+(?=\S)|^(.{18,}?)\s+(?=(?:или|и|а|но
 ENDED = re.compile(r"(?:[!?…]|[а-яё]{3}\.)[»\")]*\s*$", re.I)      # фраза точно закончена: «15 т.» сюда не подходит
 SENTENCE = re.compile(r"^(.*?[.!?…]+[»\")]*)\s+", re.S)
 CUT = "[Тебя перебили, твоя прошлая фраза прозвучала не до конца.]"
+RUSHED = "[Ты ответил слишком рано: человек просто сделал паузу. Это продолжение его прошлой фразы. Не извиняйся и ответь на всё вместе.]"
 BLUR = "[Собеседник что-то сказал, но слов не разобрать. Коротко переспроси.]"
 WRAP = "[Разговор затянулся, пора заканчивать. Коротко повтори, что записано, скажи, что остальное уточнит менеджер, и попрощайся.]"
 NOISE = "[Это был посторонний шум, собеседник ничего не сказал. Продолжай.]"
@@ -101,6 +103,7 @@ class Turn:
     def __init__(self, prev=None, line=None):
         self.prev, self.next, self._line = prev, None, line
         self.raw, self.text, self.at, self.end, self.void = "", "", 0.0, 0.0, False
+        self.gap, self.rushed = 0.0, False      # сколько человек молчал перед этим куском и успел ли робот влезть в паузу
         self.loud, self.far = 0.0, False      # громкость речи и похоже ли, что сказал кто-то рядом
         self.over, self.spoken, self.echo, self.level = False, "", False, 0.0      # заговорили поверх робота, что он тогда говорил, эхо ли это, громкость
         self.parts, self.pcm, self.cut, self.sent = [], b"", False, False      # для быстрого распознавания: куски текста, звук, перебил ли робота, ушло ли в Gemini
@@ -138,6 +141,7 @@ class Call:
     LIMIT = 15 * 60   # предел длины разговора, с
     NOTICE = 1.5   # сколько секунд ждать, что Gemini заметит речь; не заметил — это был шум
     HOLD = 12   # сколько секунд ждать расшифровку прошлой фразы
+    BREATHER = 2.0   # заговорил снова раньше, чем через столько секунд, — не договорил, а не ответил роботу
     JOIN = 2.5   # пока ответ не зазвучал, столько секунд считаем новую речь продолжением фразы
     SHORT = 3 * IN_RATE * 2   # короткое начало (например, полчисла) пересылаем вместе с продолжением, длинное дополняем
     AHEAD = 3 * IN_RATE   # платную фразу заказываем, когда до конца прошлой осталось столько: перебьют — не заплатим
@@ -146,7 +150,7 @@ class Call:
     SLOWEST = 650   # до стольких миллисекунд растёт пауза перед ответом, если человек говорит с остановками
     RESPOND = 0.4   # столько после конца фразы ждём ответа, прежде чем отозваться коротким «угу»: человек слышит, что его поняли
     RESPOND_TEXT = 0.8   # а быстрая модель к этому времени обычно уже отвечает, и «угу» только задержало бы ответ
-    HEAD_START = 0.4   # фраза, похоже, не закончена и мы ждём продолжения, а быстрая модель за столько до конца ожидания уже думает
+    HEAD_START, SLOW_START = 0.5, 1.1   # ждём, не продолжит ли человек, а модель за столько до конца ожидания уже думает. Дешёвой нужно дольше, и лишний вопрос ей почти ничего не стоит
     QUIET_LINK = 3.0   # столько Gemini не отвечает на фразу — просим секундочку
     STUCK = 0.9   # проверка связи обычно возвращается за 0,2 с; молчит дольше — соединяемся другим путём
     GIVE_UP = 6.0   # связь есть, а ответа столько нет — спрашиваем то же самое в новом соединении
@@ -190,7 +194,7 @@ class Call:
         self.ear = config.ear(manager)
         self.quick = stt.fast(self.ear)      # отвечаем на готовый текст, а не на звук
         self.brain = mind.pick(manager) if self.quick else ""      # быстрая текстовая модель; пусто — отвечает Gemini Live
-        self.prompts, self.hold_until = {}, 0.0      # задания для неё; раньше этого времени ответ не звучит: вдруг человек не договорил
+        self.habits, self.prompts, self.hold_until = deque(maxlen=4), {}, 0.0      # задания для неё; раньше этого времени ответ не звучит: вдруг человек не договорил
         self.tap = self.tapped = None      # поток распознавания и тот, куда уходит идущая фраза
         self.hearing = self.early = self.spoken = None      # ждём текст фразы; распознавание, начатое на паузе; фраза, которую пришлось отдать звуком
         self.begin = self.guesses = self.misses = self.revived = 0
@@ -228,7 +232,7 @@ class Call:
 
     async def play(self, pcm: bytes):
         """Звук робота в нужном темпе."""
-        while not self.voiced and (self.listening or time.monotonic() < self.hold_until):      # человек снова заговорил: ждём, слова это или шорох
+        while not self.voiced and (self.listening or time.monotonic() < self.hold_until + 0.3 * bool(self.vad.near)):      # человек снова заговорил: ждём, слова это или шорох
             await asyncio.sleep(0.02)
         if not self.voiced and self.paced != self.phrase_end:
             self.paced = self.phrase_end
@@ -941,6 +945,7 @@ class Call:
     async def respond(self, turn):
         """Ответ ещё не готов, а человек уже договорил: коротко отзываемся, чтобы он не слушал тишину."""
         end, wait = self.phrase_end, self.RESPOND_TEXT if self.texting and self.gemini.service == "yandex" else self.RESPOND
+        wait = max(wait, self.hold_until - end + 0.1)      # пока ждём, не продолжит ли он, молчим
         await asyncio.sleep(max(0, end + wait - time.monotonic()))
         while self.vad.near and self.phrase_end == end and not (self.open or self.pre or self.voiced) and time.monotonic() - end < wait + self.RESPOND:
             await asyncio.sleep(0.04)      # шорох или начало новой фразы: через мгновение станет ясно
@@ -1003,6 +1008,8 @@ class Call:
         spoken = self.own_words() if playing or late else ""
         more = self.rec.bot_end - self.rec.pos > self.LAST_WORDS * IN_RATE or self.tts_task or not self.tts_queue.empty()
         unsent = self.hearing is not None and not self.hearing.done() and not old.sent
+        gap = time.monotonic() - self.phrase_end + (self.vad.pause - (Vad.OVER if playing else Vad.PENDING) * 640) / IN_RATE      # сколько человек молчал
+        paused = bool(self.phrase) and gap < self.BREATHER
         again = unsent or not self.voiced and len(self.phrase) > 0 and time.monotonic() - self.phrase_end < self.JOIN
         if unsent:      # не договорил: отвечать будем на всё вместе
             self.hearing.cancel()
@@ -1024,6 +1031,7 @@ class Call:
         self.turn = Turn(old if again else None)
         self.turn.at = old.at if again else self.rec.pos / IN_RATE
         self.turn.over, self.turn.spoken = playing, spoken
+        self.turn.gap, self.turn.rushed = gap if paused else 0.0, playing and paused
         self.turn.cut = playing and bool(more) or unsent and old.cut      # заговорили на последнем слове — это ещё не «перебили»
         self.phrase, self.open, self.early, self.begin, self.guesses = bytearray(), True, None, 0, 0
         self.tapped = self.tap if self.tap and not self.tap.dead else None
@@ -1142,6 +1150,10 @@ class Call:
             if turn.text and turn.loud:
                 self.levels.append(turn.loud)
                 turn.loud = 0.0
+            if turn.text and turn.gap:      # это и правда продолжение, а не шорох: запоминаем, какие паузы он делает
+                self.habits.append(turn.gap)
+                self.metrics.setdefault("habits", []).append(round(turn.gap, 2))
+                turn.gap = 0.0
             if turn.text:
                 self.check_machine(turn.whole)
                 await self.write_user(turn)
@@ -1154,8 +1166,8 @@ class Call:
         try:
             end = self.phrase_end
             good = [await self.fill(x) for x in turn.chain if not x.sent]
-            full = stt.unfinished(turn.whole) if turn.text else 0
-            hold = full - self.HEAD_START if self.texting else full
+            full = self.patience(turn) if turn.text else 0
+            hold = full - (self.SLOW_START if self.texting and self.gemini.service != "yandex" else self.HEAD_START)
             while time.monotonic() - end < hold or self.vad.near and time.monotonic() - end < hold + 0.3:
                 await asyncio.sleep(0.02)
             self.hold_until = end + full
@@ -1167,6 +1179,11 @@ class Call:
         except Exception as e:
             self.drop = False      # робот не должен замолчать навсегда
             log.error("фраза не дошла до Gemini: %s", type(e).__name__)
+
+    def patience(self, turn) -> float:
+        """Сколько ещё ждать после конца фразы: по смыслу сказанного и по тому, какие паузы этот человек делает."""
+        asked = next((x["text"] for x in reversed(self.lines) if x["who"] == "bot"), "")
+        return max(0, stt.patience(turn.whole, asked, max(self.habits, default=0)) - self.vad.pause / IN_RATE)
 
     async def before_answer(self):
         """Между ответами можно сменить голос и решить, не пора ли заканчивать."""
@@ -1199,7 +1216,7 @@ class Call:
         await self.before_answer()
         past = self.recap()
         far = all(x.far for x in turn.chain if x.text)
-        notes = [past, self.news, NEARBY if far and words == turn.whole else "", CUT if turn.cut and words not in (BLUR, ECHO) else ""]
+        notes = [past, self.news, NEARBY if far and words == turn.whole else "", (RUSHED if turn.rushed else CUT) if turn.cut and words not in (BLUR, ECHO) else ""]
         for x in turn.chain:
             x.sent = True
         self.news, self.missed, self.voiced, self.heard = "", False, False, False

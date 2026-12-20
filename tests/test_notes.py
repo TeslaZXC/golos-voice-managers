@@ -58,20 +58,25 @@ def test_corrections_and_removals():
 
 def test_strange_number_is_asked_once():
     n = after("<Овёс: Цена=500>")
-    assert "Цена (Овёс) точно 500? Обычно " in n.brief() and "точно 500" not in n.brief()
+    first = n.brief()
+    assert "Цена (Овёс) точно 500? Обычно " in first and "Осталось узнать" not in first and "Узнали всё" not in first
+    n.told("Поняла. А какой год урожая?")      # робот спросил о другом: напоминаем ещё раз
+    assert "точно 500" in n.brief()
+    n.told("Пятьсот рублей за тонну, верно?")
+    assert "точно 500" not in n.brief() and "Осталось узнать" in n.brief()
     n.take("<Овёс: Цена=600>")
-    assert "точно 600" in n.brief()
+    assert ["точно 600" in n.brief() for _ in range(4)] == [True, True, True, False]      # не послушался три раза — идём дальше
     assert "точно" not in after("<Овёс: Цена=15000>").brief()
 
 
 def test_when_all_is_known_the_robot_sums_up():
-    n = after("<Овёс: " + "; ".join(f"{c['name']}=1" for c in M["columns"][1:]) + ">")
+    n = after("<Овёс: " + "; ".join(f"{c['name']}={12000 if c['key'] == 'price' else 1}" for c in M["columns"][1:]) + ">")
     assert "Узнали всё" in n.brief() and "Осталось узнать" not in n.brief()
 
 
 def test_summary_is_said_once():
     """Согласился с итогом — прощаемся, а не повторяем всё второй раз."""
-    full = "<Овёс: " + "; ".join(f"{c['name']}=1" for c in M["columns"][1:]) + ">"
+    full = "<Овёс: " + "; ".join(f"{c['name']}={12000 if c['key'] == 'price' else 1}" for c in M["columns"][1:]) + ">"
     n = after(full)
     n.told("Записала, самовывоз.")
     assert "Узнали всё" in n.brief()
@@ -80,6 +85,7 @@ def test_summary_is_said_once():
     n.take("<Рожь: Объём=5>")      # вспомнил ещё одну позицию: о ней спросить надо
     assert "Осталось узнать" in n.brief()
     early = after("<Овёс: Объём=300; Цена=500>")
+    early.brief()
     early.told("Пятьсот рублей за тонну, верно?")      # это вопрос о странном числе, а не итог
     assert "Осталось узнать" in early.brief() and "Итог" not in early.brief()
 

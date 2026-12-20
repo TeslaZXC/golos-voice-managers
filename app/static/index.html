@@ -135,6 +135,7 @@
           <label>Пауза перед ответом, мс<input name="pause_ms" type="number" min="100" max="1500" step="50"></label>
           <label>Сброс при тишине, с<input name="silence_hangup_s" type="number" min="7" max="60"></label>
         </div>
+        <p class="hint">Это пауза после короткого ответа. Посреди рассказа робот сам ждёт дольше, 1–1,7 с, и запоминает, какие паузы делает человек</p>
         <div class="two">
           <label>Фон, когда все молчат<select name="room"><option value="room">Комната</option><option value="office">Офис</option><option value="">Тишина</option></select></label>
           <label class="check"><input name="nods" type="checkbox"> Говорить «угу» и «так», пока клиент рассказывает и пока готовится ответ</label>

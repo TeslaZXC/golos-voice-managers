@@ -154,7 +154,7 @@ def test_answer_waits_for_the_end_of_thought_but_is_ready():
     fakes.YANDEX["text"] = by_turn("объём сорок")
     run([(2.5, 3.3)], timeout=6)
     alone = last_call()["metrics"]["server_ms"][0]
-    assert 580 <= alone <= 900 and len(fakes.MIND["asked"]) == 1, alone
+    assert 880 <= alone <= 1200 and len(fakes.MIND["asked"]) == 1, alone
     fakes.MIND["asked"].clear()
     fakes.YANDEX.update(text=by_turn("объём сорок", "пять тонн"), sent=[])
     run([(2.5, 3.3), (3.96, 4.7)], timeout=8)
@@ -171,9 +171,9 @@ def test_person_goes_on_before_the_answer_sounds():
 
 
 def test_interrupted_answer_is_remembered():
-    fakes.VOICES["ms"] = 2500
+    fakes.VOICES["ms"] = 4000
     fakes.YANDEX["text"] = by_turn("пшеница есть", "подождите")
-    run([(4.0, 4.6), (5.3, 6.3)], timeout=10)
+    run([(4.0, 4.6), (6.8, 7.8)], timeout=12)
     assert last_call()["transcript"][2]["cut"] and talk_of()[-1][1].endswith("подождите") and "перебили" in talk_of()[-1][1]
     log = [{"who": "bot", "text": "Какая цена?", "cut": True}, {"who": "user", "text": "стойте"}, {"who": "api", "text": "Справочник: 15 000"}, {"who": "user", "text": " "}]
     assert mind.history(log) == [{"role": "assistant", "content": "Какая цена?"}, {"role": "user", "content": "[Перебил тебя] стойте"},
@@ -262,7 +262,7 @@ def test_stream_hears_the_whole_call(flow):
     run([(2.5, 3.4), (6.2, 7.0)], timeout=10)
     assert fakes.STREAM["opened"] == 1 and not fakes.YANDEX["sent"] and said() == ["Пшеница есть.", "Сорок тонн."]
     m = last_call()["metrics"]
-    assert max(m["ear_ms"]) < 150 and m["server_ms"][0] < 450, m
+    assert max(m["ear_ms"]) < 150 and m["server_ms"][0] < 800, m
     rows = [dict(r) for r in store._run("SELECT * FROM spend WHERE kind='hear'")]
     assert {r["model"] for r in rows} == {"yandex-stream"} and sum(r["rub"] for r in rows) == pytest.approx(0.16)      # десять секунд разговора — одна ступень
 

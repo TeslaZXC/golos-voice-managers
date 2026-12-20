@@ -44,7 +44,8 @@ class Notes:
     def __init__(self, m: dict):
         self.item, self.columns, self.fields = m["item_name"], m["columns"], m.get("fields") or []
         self.name = self.columns[0] if self.columns else None      # первый столбец называет саму позицию
-        self.items, self.common, self.talk, self.more, self.odd, self.summed = {}, {}, {}, {}, set(), 0      # summed — о скольких позициях уже повторили итог
+        self.items, self.common, self.talk, self.more, self.odd, self.summed = {}, {}, {}, {}, set(), 0
+        self.asked = {}      # о каких странных числах просили переспросить и сколько раз; summed — о скольких позициях уже повторили итог
 
     def __bool__(self):
         return bool(self.items or self.common or self.talk or self.more)
@@ -128,6 +129,9 @@ class Notes:
 
     def told(self, spoken: str):
         """Робот повторил записанное и спросил, верно ли: второй раз этого делать не надо."""
+        if self.asked and "?" in spoken:      # о странном числе спросили: второй раз не надо
+            names = {c["key"]: flat(c["name"])[:3] for c in self.columns}
+            self.odd |= {x for x in self.asked if names[x[1]] in flat(spoken) or re.search(r"точно|правильно|верно|не ошиб", spoken, re.I)}
         lack = max(map(len, self.lack().values()), default=9)
         if self.items and CHECK.search(spoken) and (not lack or lack < 2 and SUM.search(spoken)):
             self.summed = len(self.items)
@@ -140,7 +144,7 @@ class Notes:
         return {who or self.item: [short(c) for c in self.columns[1:] if c["key"] not in have] for who, have in self.items.items()}
 
     def strange(self) -> list:
-        """Числа вне обычных пределов: каждое просим переспросить один раз."""
+        """Числа вне обычных пределов: о каждом просим переспросить, пока робот не спросит, но не больше трёх раз."""
         out = []
         for who, have in self.items.items():
             for c in self.columns:
@@ -149,7 +153,10 @@ class Notes:
                 low, high = c.get("low"), c.get("high")
                 if n is None or (low is None or n >= low) and (high is None or n <= high) or (who, c["key"], value) in self.odd:
                     continue
-                self.odd.add((who, c["key"], value))
+                mark = (who, c["key"], value)
+                self.asked[mark] = self.asked.get(mark, 0) + 1
+                if self.asked[mark] >= 3:
+                    self.odd.add(mark)
                 out.append(f"{short(c)}" + (f" ({who})" if who else "") + f" точно {value}? Обычно {config.usual(c)}.")
         return out
 
@@ -172,8 +179,8 @@ class Notes:
             left = ". ".join(f"{who}: {', '.join(names)}" for who, names in lack.items() if names)
         out = ["Известно: " + ". ".join(known) + "."]
         if strange := self.strange():
-            out.append("Странное число, сначала спроси о нём: " + " ".join(strange))
-        if self.summed and self.summed == len(self.items):
+            out.append("Странное число. Сейчас спроси только о нём, остальное потом: " + " ".join(strange))
+        elif self.summed and self.summed == len(self.items):
             out.append("Итог ты уже повторил. Согласился — сразу попрощайся. Поправил — коротко подтверди поправку и попрощайся.")
         elif self.columns:
             out.append(f"Осталось узнать: {left}." if left else "Узнали всё. Ещё не повторял итог — коротко повтори и спроси, верно ли. Подтвердили — попрощайся.")

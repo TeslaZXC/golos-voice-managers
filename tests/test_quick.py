@@ -38,10 +38,16 @@ def test_robot_gets_words_not_sound():
     assert "приходят тебе текстом" in fakes.GEMINI["setup"]["systemInstruction"]["parts"][0]["text"]
     assert said() == ["пятнадцать тонн зерна"] and any("тоннах" in x for x in said("bot"))
     m = last_call()["metrics"]
-    assert m["server_ms"][0] < 400 and len(m["ear_ms"]) == len(fakes.YANDEX["sent"]) == 1
+    assert 650 <= m["server_ms"][0] < 900 and len(m["ear_ms"]) == len(fakes.YANDEX["sent"]) == 1
     rows = [dict(r) for r in store._run("SELECT * FROM spend WHERE kind='hear'")]
     assert [(r["kind"], r["model"], r["rub"]) for r in rows] == [("hear", "yandex-stt", 0.16)] and net("yandex")["kinds"]["hear"] == 0.16
     assert net("tunnel")["total"] == 0      # остаток AITUNNEL распознавание Яндекса не трогает
+
+
+def test_short_answer_is_not_kept_waiting():
+    fakes.YANDEX["text"] = "да, удобно"
+    run([(2.5, 3.2)], timeout=6)
+    assert last_call()["metrics"]["server_ms"][0] < 400
 
 
 def test_unfinished_phrase_waits_for_its_end():
@@ -71,9 +77,10 @@ def test_long_mumble_is_asked_again():
 
 
 def test_interrupted_robot_knows_it():
+    fakes.VOICES["ms"] = 4000
     fakes.YANDEX["text"] = by_turn("пшеница есть", "подождите я не договорил")
-    events, _ = run([(2.5, 3.1), (3.9, 4.9)], timeout=9)
-    assert fakes.GEMINI["texts"] == ["пшеница есть", CUT + " подождите я не договорил"] and fakes.GEMINI["interrupted"] == 1
+    events, _ = run([(4.8, 5.4), (7.7, 8.7)], timeout=13, query="?voice=yandex:sofia:casual")
+    assert fakes.GEMINI["texts"] == ["пшеница есть", CUT + " подождите я не договорил"]
     lines = last_call()["transcript"]
     assert [x["who"] for x in lines] == ["bot", "user", "bot", "user", "bot"] and lines[2]["cut"] and not lines[4].get("cut")
     assert len([e for e in events if e["type"] == "interrupted"]) == 1
@@ -175,7 +182,7 @@ def test_quick_word_before_a_slow_answer(monkeypatch, slow, nods, want):
     m = last_call()["metrics"]
     assert len(words) == want and said() == ["пшеница есть"] and len(said("bot")) == 2 and not m.get("nods")      # сам ответ на месте
     if want:
-        soon = Call.RESPOND * 1000
+        soon = (stt.patience("пшеница есть") - 0.3) * 1000 + 100      # сразу после паузы, в которую человек мог продолжить
         assert soon - 50 <= m["ack_ms"][0] <= soon + 250 < m["server_ms"][0], m
 
 
@@ -282,9 +289,38 @@ def test_old_campaign_gets_a_list_of_names():
     assert store.renamed({"robot_name": "Никита"})["names_m"].startswith("Никита, ") and "names_f" not in store.renamed({"robot_name": "Никита"})
 
 
-@pytest.mark.parametrize("text,sec", [("пятнадцать рублей за", 0.95), ("ну у нас примерно", 0.95), ("объем сорок", 0.6), ("сорок", 0), ("да есть пшеница", 0), ("да у нас есть", 0), ("что", 0), ("а как", 0), ("потому что", 0.95), ("сорок тонн", 0), ("цена пятнадцать тысяч за тонну", 0)])
+@pytest.mark.parametrize("text,sec", [
+    ("пятнадцать рублей за", 1.7), ("ну у нас примерно", 1.7), ("потому что", 1.7), ("объем сорок", 1.2), ("сорок", 1.0), ("сорок тонн", 1.0),
+    ("Настя, короче, у нас есть овес.", 1.0), ("да у нас есть", 1.0), ("цена пятнадцать тысяч за тонну", 1.0), ("хранится в сухом помещении, вот.", 0.8),
+    ("да", 0), ("Ну да, всё верно.", 0), ("Добрый день, да, удобно.", 0), ("что", 0), ("а как", 0), ("А сколько вы платите за тонну?", 0), ("Хорошо. А доставка ваша или как?", 0.8), ("", 0)])
 def test_where_a_thought_ends(text, sec):
-    assert stt.unfinished(text) == sec
+    assert stt.patience(text) == sec
+
+
+def test_patience_knows_the_question_and_the_person():
+    much = "Какие культуры есть, сколько тонн и по какой цене, с НДС или без?"
+    assert stt.patience("у нас есть овёс", much) == 1.4 and stt.patience("у нас есть овёс", "Какой год урожая?") == 1.0
+    assert stt.patience("у нас есть овёс", "", 0.9) == 1.2 and stt.patience("у нас есть овёс", "", 1.9) == 1.5      # привык молчать подолгу: ждём, но не бесконечно
+    assert stt.patience("да", much, 1.0) == 0.8 and stt.patience("Сколько платите?", much, 1.5) == 0
+
+
+def test_long_pause_does_not_bring_the_robot_in():
+    """«У нас есть овёс… (секунда) …восемь тонн»: робот молчит, пока человек подбирает слова, и отвечает на всё сразу."""
+    fakes.YANDEX["text"] = by_turn("у нас есть овёс", "восемь тонн получается")
+    run([(2.5, 3.5), (4.4, 5.4)], timeout=9)
+    assert said() == ["у нас есть овёс восемь тонн получается"] and len(said("bot")) == 2
+    call = last_call()
+    assert not call["transcript"][2].get("cut") and 0.7 <= call["metrics"]["habits"][0] <= 1.1, call["metrics"]
+
+
+def test_robot_that_came_too_early_does_not_apologise():
+    """Пауза длиннее ожидания: робот вступил, но сразу уступает, знает, что это продолжение, и дальше ждёт дольше."""
+    fakes.VOICES["ms"] = 2500
+    fakes.YANDEX["text"] = by_turn("у нас есть овёс", "восемь тонн получается")
+    run([(2.5, 3.5), (4.9, 6.2)], timeout=10)
+    call = last_call()
+    assert "ответил слишком рано" in fakes.GEMINI["texts"][-1] and call["transcript"][2]["cut"], fakes.GEMINI["texts"]
+    assert 1.1 <= call["metrics"]["habits"][0] <= 1.7
 
 
 # ---------- чистовая расшифровка ----------
