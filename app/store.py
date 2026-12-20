@@ -1,4 +1,5 @@
 """Хранилище SQLite: кампании, звонки, карточки, контакты, журнал внешних запросов."""
+import hashlib
 import json
 import re
 import sqlite3
@@ -36,6 +37,17 @@ CREATE INDEX IF NOT EXISTS calls_by_manager ON calls(manager_id, started);
 """
 _ready: dict = {}      # путь к базе: соединение, которое не закрываем. Иначе каждый запрос был бы последним и заново собирал бы файл базы
 _lock = threading.Lock()
+
+
+# отпечатки прежнего скрипта закупки зерна: у кого он не тронут, получит новый, а свои правки остаются как есть
+GRAIN = {"script": "c565a6d02f26b79c", "goal": "7c50551c7cbaf8d7", "knowledge": "5393923137e990e7", "branches": "c050151d90b98137", "columns": "2ec534ff769d633e"}
+
+
+def asks_more(old: dict) -> dict:
+    """Кампания с нетронутым скриптом зерна начинает спрашивать, сколько оно лежит и не испорчено ли."""
+    def same(key):
+        return key in old and hashlib.sha256(json.dumps(old[key], ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16] == GRAIN[key]
+    return {**old, **{k: config.DEFAULT_MANAGER[k] for k in GRAIN if same(k)}} if same("script") else old
 
 
 def renamed(old: dict) -> dict:
@@ -98,6 +110,11 @@ def db():
                             c["type"] = "person"
                     con.execute("UPDATE managers SET config=? WHERE id=?", (json.dumps(old, ensure_ascii=False), r["id"]))
                 con.execute("PRAGMA user_version=4")
+                con.commit()
+            if con.execute("PRAGMA user_version").fetchone()[0] < 5:   # в скрипте зерна появились вопросы о хранении и состоянии
+                for r in con.execute("SELECT id, config FROM managers").fetchall():
+                    con.execute("UPDATE managers SET config=? WHERE id=?", (json.dumps(asks_more(json.loads(r["config"])), ensure_ascii=False), r["id"]))
+                con.execute("PRAGMA user_version=5")
                 con.commit()
             _ready[path] = con
     return connect(path)
@@ -173,6 +190,8 @@ def check(patch: dict, old: dict) -> dict:
             raise ValueError("Такой модели нет в списке")
         elif key == "ear" and value not in ("", "auto") and value not in config.STT_MODELS:
             raise ValueError("Такого распознавания нет в списке")
+        elif key == "mind" and value not in ("auto", "gemini"):
+            raise ValueError("Такого собеседника нет в списке")
         elif key == "room" and value not in ("", "room", "office"):
             raise ValueError("Такого фона нет в списке")
         elif key == "tempo" and value not in tempo.MODES:

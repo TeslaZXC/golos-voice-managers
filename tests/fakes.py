@@ -12,6 +12,8 @@ TUNNEL = {"said": [], "balance": 500.0, "fail": 0, "pending": False}
 VOICES = {"said": [], "fail": {}, "lists": 0}      # прямые сервисы голосов: что просили озвучить и какой ошибкой ответить
 HEARD = {"text": "", "sent": 0, "wait": 0}      # второе распознавание: что оно ответит
 YANDEX = {"text": "", "sent": [], "wait": 0, "fail": 0}      # быстрое распознавание: размеры присланных кусков, задержка и код ошибки
+MIND = {"asked": [], "answers": [], "wait": 0, "fail": 0, "models": 0, "pause": 0}      # текстовая модель: что у неё спросили и что отвечать: текст или (текст, функция, параметры)
+STREAM = {"text": "", "heard": [], "opened": 0, "down": False, "deaf": False, "cut": 0}      # потоковое распознавание: сколько секунд звука пришло на каждую отметку
 EXTRACT = {"answer": {}, "by": {}, "fail": 0, "prompts": [], "lines": [], "proofs": []}
 ANSWERS = ["Понял, пшеница. Какой объём в тоннах?", "Записал, сорок тонн. По какой цене?", "Спасибо, всё записал. До свидания!"]
 
@@ -136,6 +138,8 @@ async def eleven(reader, writer):
         await writer.drain()
         return writer.close()
     service = head.split(" ")[1].split("/")[1].split("?")[0]
+    if service == "llm":
+        return await thinker(head, reader, writer)
     if service == "yandexstt" and head.startswith("POST"):
         size = int(next(x.split(":")[1] for x in head.split("\r\n") if x.lower().startswith("content-length")))
         raw = await reader.readexactly(size)
@@ -202,6 +206,86 @@ async def eleven(reader, writer):
     writer.close()
 
 
+async def thinker(head, reader, writer):
+    """Текстовая модель: список моделей и ответ потоком, по слову в сообщении."""
+    assert "Api-Key SECRET-Y" in head
+    if head.startswith("GET"):
+        MIND["models"] += 1
+        plain(writer, 200, json.dumps({"data": [{"id": f"gpt://folder/{m}/latest"} for m in ("qwen3.6-35b-a3b", "qwen4-35b-a3b")]}).encode())
+        await writer.drain()
+        return writer.close()
+    size = int(next(x.split(":")[1] for x in head.split("\r\n") if x.lower().startswith("content-length")))
+    MIND["asked"].append(json.loads(await reader.readexactly(size)))
+    n = len(MIND["asked"])
+    await asyncio.sleep(MIND["wait"](n) if callable(MIND["wait"]) else MIND["wait"])
+    if MIND["fail"]:
+        plain(writer, MIND["fail"], b'{"error":{"message":"no"}}')
+        await writer.drain()
+        return writer.close()
+    answer = (MIND["answers"] or ANSWERS)[min(n, len(MIND["answers"] or ANSWERS)) - 1]
+    text, name, args = answer if isinstance(answer, tuple) else (answer, "", {})
+    writer.write(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: text/event-stream\r\n\r\n")
+
+    async def delta(**d):
+        writer.write(f"data: {json.dumps({'choices': [{'index': 0, 'delta': d}]})}\n\n".encode())
+        await writer.drain()
+    await delta(role="assistant", content="")
+    for i, word in enumerate(text.split(" ") if text else []):
+        await delta(content=(" " if i else "") + word)
+        await asyncio.sleep(MIND["pause"])
+    if name:      # параметры приходят кусками, как у настоящей
+        raw = json.dumps(args, ensure_ascii=False)
+        await delta(tool_calls=[{"index": 0, "id": f"c{n}", "type": "function", "function": {"name": name, "arguments": raw[:3]}}])
+        await delta(tool_calls=[{"index": 0, "function": {"arguments": raw[3:]}}])
+    writer.write(b'data: {"choices":[],"usage":{"prompt_tokens":2000,"completion_tokens":20}}\n\ndata: [DONE]\n\n')
+    await writer.drain()
+    writer.close()
+
+
+async def flow(requests, context):
+    """Потоковое распознавание Яндекса: на каждую отметку — итог, он же с обработкой, и конец фразы."""
+    from app import stt_v3_pb2 as p
+    assert ("authorization", "Api-Key SECRET-Y") in [tuple(x) for x in context.invocation_metadata()]
+    if STREAM["down"]:
+        import grpc
+        await context.abort(grpc.StatusCode.UNAVAILABLE, "down")
+    STREAM["opened"] += 1
+    size, options = 0, None
+    async for r in requests:
+        kind = r.WhichOneof("Event")
+        if kind == "session_options":
+            options = r.session_options
+            assert options.eou_classifier.WhichOneof("Classifier") == "external_classifier" and options.recognition_model.audio_format.raw_audio.sample_rate_hertz == 16000
+        elif kind == "chunk":
+            size += len(r.chunk.data)
+        elif kind == "eou" and not STREAM["deaf"]:
+            text = ""
+            if size > 3200:
+                STREAM["heard"].append(round(size / 32000, 2))
+                n = len(STREAM["heard"])
+                if STREAM["cut"] == n:      # обрыв посреди разговора
+                    return
+                text = STREAM["text"](n) if callable(STREAM["text"]) else STREAM["text"]
+            size = 0
+            raw, nice = text if isinstance(text, tuple) else (text, text[:1].upper() + text[1:] + "." * bool(text))
+            alt = lambda x: p.AlternativeUpdate(alternatives=[p.Alternative(text=x)])      # noqa: E731
+            yield p.StreamingResponse(final=alt(raw))
+            yield p.StreamingResponse(final_refinement=p.FinalRefinement(normalized_text=alt(nice)))
+            yield p.StreamingResponse(eou_update=p.EouUpdate(time_ms=1))
+
+
+async def stream_server(port):
+    import grpc
+    from app import stt_v3_pb2 as p, stream
+    server = grpc.aio.server()
+    method = stream.METHOD.split("/")
+    server.add_generic_rpc_handlers((grpc.method_handlers_generic_handler(method[1], {method[2]: grpc.stream_stream_rpc_method_handler(
+        flow, request_deserializer=p.StreamingRequest.FromString, response_serializer=p.StreamingResponse.SerializeToString)}),))
+    server.add_insecure_port(f"127.0.0.1:{port}")
+    await server.start()
+    return server
+
+
 def plain(writer, code, text, kind=b"application/json"):
     writer.write(b"HTTP/1.1 %d X\r\nConnection: close\r\nContent-Type: %s\r\nContent-Length: %d\r\n\r\n" % (code, kind, len(text)) + text)
 
@@ -230,7 +314,7 @@ async def direct(service, head, body, writer):
     if callable(VOICES.get("wait")):
         await asyncio.sleep(VOICES["wait"](len(VOICES["said"])))
     writer.write(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: text/plain\r\n\r\n")
-    pcm = tone(1000, freq=550) if service != "fish" else tone(1000, freq=550)[:24000] + tone(1000, freq=550)[24000:]
+    pcm = tone(VOICES.get("ms", 1000), freq=550)
     pcm = bytes(VOICES.get("edges", 0) * 48) + pcm + bytes(VOICES.get("edges", 0) * 48)      # тишина по краям, как у Яндекса
     parts = [base64.b64encode(pcm[i:i + 9600]).decode() for i in range(0, len(pcm), 9600)]
     if service == "fish":
@@ -265,7 +349,8 @@ async def tunnel(head, body, writer):
         await asyncio.sleep(0.01)
 
 
-async def serve(gport, eport):
+async def serve(gport, eport, sport=0):
+    ears = await stream_server(sport) if sport else None      # noqa: F841
     async with websockets.serve(gemini, "127.0.0.1", gport):
         async with await asyncio.start_server(eleven, "127.0.0.1", eport):
             await asyncio.Future()

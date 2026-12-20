@@ -58,11 +58,11 @@ def _late(job, drop):
         asyncio.ensure_future(drop(job.result()))
 
 
-async def warm(http: httpx.AsyncClient, url: str, timeout=4):
+async def warm(http: httpx.AsyncClient, url: str, timeout=4, headers=None):
     """Держит открытыми два соединения: на одном идёт запрос, второе наготове, если первый опоздает."""
     async def knock():
         try:
-            await http.get(url, timeout=timeout)
+            await http.get(url, timeout=timeout, headers=headers)
         except httpx.HTTPError:
             pass
     await asyncio.gather(knock(), knock())

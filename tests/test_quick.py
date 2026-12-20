@@ -288,7 +288,7 @@ def test_where_a_thought_ends(text, sec):
 
 # ---------- чистовая расшифровка ----------
 def test_text_is_proofread_by_the_recording():
-    fakes.YANDEX["text"] = "пятнадцать тонн без азс"
+    fakes.YANDEX["text"] = "пятнадцать тонн без асс"
     fakes.EXTRACT.update(prompts=[], proofs=[], lines=[{"line": 2, "text": "Пятнадцать тонн, без НДС."}])
     run([(2.5, 3.5)], timeout=7)
     cid = last_call()["id"]
@@ -297,9 +297,9 @@ def test_text_is_proofread_by_the_recording():
             break
         time.sleep(0.1)
     line = next(x for x in store.get_call(cid)["transcript"] if x["who"] == "user")
-    assert (line["text"], line["raw"], line["checked"]) == ("Пятнадцать тонн, без НДС.", "пятнадцать тонн без азс", True)
+    assert (line["text"], line["raw"], line["checked"]) == ("Пятнадцать тонн, без НДС.", "пятнадцать тонн без асс", True)
     proof = fakes.EXTRACT["proofs"][0]
-    assert "пятнадцать тонн без азс" in proof[1]["text"] and len(proof[2]["inlineData"]["data"]) > 40000      # звук именно этой реплики
+    assert "пятнадцать тонн без асс" in proof[1]["text"] and len(proof[2]["inlineData"]["data"]) > 40000      # звук именно этой реплики
     assert "Пятнадцать тонн, без НДС." in fakes.EXTRACT["prompts"][0]      # карточку собираем уже по чистовику
 
 
@@ -368,5 +368,5 @@ def test_every_network_has_its_own_account(monkeypatch):
     s = spend.summary()
     assert [n["id"] for n in s["nets"]][0] == "gemini" and {"yandex"} <= {n["id"] for n in s["nets"]} and "tunnel" not in {n["id"] for n in s["nets"]}
     ya = net("yandex")
-    assert {m["what"] for m in ya["models"]} == {"voice", "hear"} and next(m for m in ya["models"] if m["id"] == "yandex-stt")["per"] == "0,16 ₽ за фразу"
+    assert {m["what"] for m in ya["models"]} == {"voice", "hear", "think"} and next(m for m in ya["models"] if m["id"] == "yandex-stt")["per"] == "0,16 ₽ за фразу"
     assert "AITUNNEL" in s["waiting"] and "Cartesia" in s["waiting"]

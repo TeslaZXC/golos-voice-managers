@@ -1,5 +1,6 @@
 """Разбор, правила воронки, очередь, импорт и внешние запросы."""
 import asyncio
+import hashlib
 import json
 import time
 from datetime import datetime
@@ -32,7 +33,8 @@ def item(**kw):
 
 
 WHEAT = item(culture=("Пшеница", 2, "Пшеница есть"), volume=("40", 2, "40 тонн"), price=("15000", 8, "15 000 ровно"),
-             vat=("Включён", 4, "с НДС"), quality=("третий класс", 6, "Пшеница третий класс"), delivery=("Самовывоз", 4, "самовывоз"))
+             vat=("Включён", 4, "с НДС"), quality=("третий класс", 6, "Пшеница третий класс"), delivery=("Самовывоз", 4, "самовывоз"),
+             storage=("40 тонн", 2, "40 тонн"), condition=("Хорошее", 6, "Пшеница третий класс"))
 BARLEY = item(culture=("Ячмень", 5, "Ячмень"), volume=("12", 2, "12 тонн"), price=("12500", 5, "12 500"),
               vat=("Без НДС", 5, "без НДС"), delivery=("Доставка", 5, "привезём сами"))
 
@@ -69,9 +71,9 @@ def test_spoken_price():
 def test_two_items_with_proof():
     r = decide(answer([WHEAT, BARLEY]))
     assert values(r, 0) == {"culture": "Пшеница", "volume": 40, "price": 15000, "vat": "Включён",
-                            "quality": "Третий класс", "delivery": "Самовывоз"}
+                            "quality": "Третий класс", "delivery": "Самовывоз", "storage": "40 тонн", "condition": "Хорошее"}
     assert values(r, 1) == {"culture": "Ячмень", "volume": 12, "price": 12500, "vat": "Без НДС", "quality": None,
-                            "delivery": "Доставка"}
+                            "delivery": "Доставка", "storage": None, "condition": None}
     assert r["items"][0]["values"]["price"]["quote"] == TALK[7][1] and r["items"][0]["values"]["price"]["line"] == 8
     assert r["items"][0]["values"]["quality"]["line"] == 7      # подтвердил словом «Да»
     assert (r["stage"], r["action"], r["refusal"], r["issues"]) == ("has_goods", "complete", "active", [])
@@ -346,6 +348,17 @@ def test_old_campaign_gets_the_name_kind(tmp_path, monkeypatch):
     store._ready.pop(tmp_path / "app.db").close()
     assert store.get_manager("a")["fields"][0]["type"] == "person"
     store._ready.pop(tmp_path / "app.db").close()
+
+
+@pytest.mark.parametrize("own", [False, True])
+def test_untouched_grain_script_learns_to_ask_about_storage(tmp_path, monkeypatch, own):
+    """Прежний скрипт обновляется сам, а исправленный человеком остаётся как был."""
+    new = [c["key"] for c in M["columns"]]
+    old = {**json.loads(json.dumps(M)), "script": "Свой план" if own else "прежний", "columns": [c for c in M["columns"] if c["key"] not in ("storage", "condition")], "company": "Нива"}
+    monkeypatch.setattr(store, "GRAIN", {k: hashlib.sha256(json.dumps({**old, "script": "прежний"}[k], ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16] for k in ("script", "columns")})
+    got = store.asks_more(old)
+    assert got["company"] == "Нива" and (got == old) is own
+    assert own or got["script"] == M["script"] and [c["key"] for c in got["columns"]] == new and "гнили" in got["script"] and "сколько уже лежит" in got["script"]
 
 
 # ---------- кампания файлом ----------

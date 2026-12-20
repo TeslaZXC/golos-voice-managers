@@ -65,7 +65,9 @@ KEYS = {"gemini": ("Google Gemini", "Ведёт разговор, заполня
 
 def owner(name: str) -> str:
     """Кому платят за эту модель, озвучки или распознавания."""
-    return config.STT_MODELS[name].get("service", "tunnel") if name in config.STT_MODELS else MODELS.get(name, {"service": "tunnel"})["service"]
+    if name in config.STT_MODELS:
+        return config.STT_MODELS[name].get("service", "tunnel")
+    return {**config.MINDS, **config.STREAM, **MODELS}.get(name, {"service": "tunnel"})["service"]
 
 
 LIVE = [("sofia", "София", "f", ["casual", "support"]), ("vera", "Вера", "f", ["casual", "support"]), ("irina", "Ирина", "f", ["sales", "support"]),

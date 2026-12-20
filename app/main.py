@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import actions, auth, catalog, config, dialer, draft, extract, gem, greeting, lexicon, live, lively, profile, services, sheet, sim, speech, spend, store, stt, tunnel
+from . import actions, auth, catalog, config, dialer, draft, extract, gem, greeting, lexicon, live, lively, mind, profile, services, sheet, sim, speech, spend, store, stt, tunnel
 from .call import Call
 from .links import CallError
 
@@ -113,7 +113,7 @@ async def look_up(service):
 
 
 def voice_card(v, ready, talk) -> dict:
-    """Голос для страницы: чем его послушать и сколько стоит минута. Слушает и думает всегда Gemini, озвучка сверх того."""
+    """Голос для страницы: чем его послушать и сколько стоит минута. talk — цена самого разговора, озвучка сверх того."""
     card = {k: v[k] for k in ("id", "provider", "name", "gender", "note", "top")}
     card.update(foreign_sample=bool(v.get("foreign_sample")), ready=ready["gemini"] and ready[v["provider"]], has_phone=bool(v["phone"]), own=bool(v.get("own")), per_min=talk, listen="clean", link=v.get("link", ""))
     if v["provider"] != "gemini":
@@ -126,8 +126,9 @@ def voice_card(v, ready, talk) -> dict:
 @app.get("/api/voices")
 async def voices():
     ready, talk = {p: bool(config.key_for(p)) for p in config.KEY_NAMES}, gem.per_min()
+    quick = mind.per_min() if mind.pick({}) else talk      # отдельному голосу отвечает быстрая текстовая модель
     await asyncio.gather(*(look_up(s) for s in services.SERVICES if s != "yandex" and ready[s] and store.setting("voices:" + s) is None))
-    out = [voice_card(v, ready, talk) for v in config.VOICE_BY_ID.values()]
+    out = [voice_card(v, ready, talk if v["provider"] == "gemini" else quick) for v in config.VOICE_BY_ID.values()]
     return {"keys": ready, "nets": [{"id": k, "name": name, "about": about, "site": site, "ready": ready[k], "problem": asked.get(k, (0, ""))[1] if ready[k] else ""} for k, (name, about, site) in services.KEYS.items()],
             "voices": out, "services": [
         {"id": s, **{k: x[k] for k in ("name", "site", "about")}, "key": config.KEY_NAMES[s], "ready": ready[s], "model": services.model(s),

@@ -140,8 +140,12 @@
           <label>Фон, когда все молчат<select name="room"><option value="room">Комната</option><option value="office">Офис</option><option value="">Тишина</option></select></label>
           <label class="check"><input name="nods" type="checkbox"> Говорить «угу» и «так», пока клиент рассказывает и пока готовится ответ</label>
         </div>
-        <label class="half">Кто распознаёт речь<select name="ear"></select></label>
-        <p class="hint">«Автоматически» берёт лучшее из подключённых. Яндекс распознаёт фразу раньше, чем робот начнёт отвечать, поэтому числа он слышит верно. После разговора запись прослушивается ещё раз, и расшифровка поправляется.</p>
+        <div class="two">
+          <label>Кто сочиняет ответ<select name="mind"><option value="auto">Быстрая модель Яндекса</option><option value="gemini">Gemini Live</option></select></label>
+          <label>Кто распознаёт речь<select name="ear"></select></label>
+        </div>
+        <p class="hint">Быстрая модель думает 0,1–0,3 секунды и стоит дешевле Gemini Live. Она работает с отдельными голосами, когда речь распознаёт Яндекс. Голосам Google всегда отвечает Gemini Live, он же подхватит разговор, если быстрая модель откажет.</p>
+        <p class="hint">«Автоматически» берёт лучшее из подключённых. Яндекс распознаёт речь, пока человек говорит, поэтому робот отвечает уже на точный текст. После разговора запись прослушивается ещё раз, и расшифровка поправляется.</p>
         </section>
         <section class="panel glass">
         <h2 id="s-know">Что робот знает</h2>

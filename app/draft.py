@@ -17,7 +17,7 @@ log = logging.getLogger("draft")
 MODELS = ("gemini-3.5-flash-lite", "gemini-3.8-flash")      # быстрая собирает за секунды, большая бывает молчит по минуте
 WAIT = 45      # столько ждём одну модель, с
 LEAST = 3      # меньше удачных разговоров — просим придумать ещё раз
-KEEP = ("voice", "model", "names_f", "names_m", "pause_ms", "silence_hangup_s", "ear", "room", "tempo", "nods", "evening_time", "timezone", "work_from", "work_to",
+KEEP = ("voice", "model", "mind", "names_f", "names_m", "pause_ms", "silence_hangup_s", "ear", "room", "tempo", "nods", "evening_time", "timezone", "work_from", "work_to",
         "max_attempts", "retry_minutes", "need_consent")      # это не про отрасль, берём у открытой кампании
 
 ARR = lambda x: {"type": "ARRAY", "items": x}      # noqa: E731

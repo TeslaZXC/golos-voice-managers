@@ -80,14 +80,19 @@ def of_call(call_id: str) -> float:
     return round(_sum("call_id=?", call_id), 4) if call_id else 0.0
 
 
+def today(now=None) -> float:
+    """Сколько ушло сегодня на голоса и распознавание. Ответы робота лимит не трогают: без них разговор повёл бы Gemini, а он дороже."""
+    return _sum("at>=? AND kind<>'think'", day_start(now))
+
+
 def blocked(call_id="", need=HEADROOM, service="tunnel") -> str:
     """Почему сейчас нельзя потратить ещё need рублей. Пустая строка — можно. Остаток на балансе знаем только у AITUNNEL."""
     top, money = limits(), balance() if service == "tunnel" else None
     if not need:
         return ""
-    if _sum("at>=?", day_start()) + need > top["day"]:
+    if today() + need > top["day"]:
         return f"Сработал {TITLES['day']}: {top['day']:g} ₽."
-    if of_call(call_id) + need > top["call"]:
+    if (_sum("call_id=? AND kind<>'think'", call_id) if call_id else 0) + need > top["call"]:
         return f"Сработал {TITLES['call']}: {top['call']:g} ₽."
     if money and money["rub"] - need < top["keep"]:
         return f"На балансе AITUNNEL {money['rub']:.2f} ₽, а {top['keep']:g} ₽ мы не трогаем.".replace(".", ",", 1)
@@ -138,6 +143,15 @@ def cancel(rid):
             _set("balance", {**money, "rub": round(money["rub"] + row["rub"], 4)})
 
 
+def think(model, rub, call_id="") -> int:
+    """Ответ текстовой модели: сначала оценка, точное число токенов придёт с концом ответа."""
+    return _add("think", {"model": model, "id": ""}, 0, rub, 0, call_id)
+
+
+def fix(rid, rub):
+    store._run("UPDATE spend SET rub=? WHERE id=?", (rub, rid))
+
+
 def reused(kind, voice, text, call_id=""):
     """Фраза взята из записанных раньше: 0 ₽, но видно, сколько сберегли."""
     _add(kind, voice, len(text), 0, price(voice["model"], len(text)), call_id)
@@ -146,33 +160,32 @@ def reused(kind, voice, text, call_id=""):
 def summary(now=None, days=14) -> dict:
     """Всё для страницы «Расходы»: каждая подключённая нейросеть отдельно, Gemini вместе со всеми."""
     now, google = now or time.time(), gem.summary(now, days)
-    today = datetime.fromtimestamp(now, ZONE).date()
-    span = [today - timedelta(days=i) for i in reversed(range(days))]
+    date = datetime.fromtimestamp(now, ZONE).date()
+    span = [date - timedelta(days=i) for i in reversed(range(days))]
 
     def net(nid, name, ready):
         return {"id": nid, "name": name, "ready": ready, "today": 0.0, "month": 0.0, "total": 0.0, "saved": 0.0, "kinds": defaultdict(float), "days": defaultdict(float), "models": {}}
     nets = {s: net(s, name, bool(config.key_for(s))) for s, name in services.NAMES.items()}
-    for models, what in ((services.MODELS, "voice"), (config.STT_MODELS, "hear")):      # у подключённой сети видны и модели, которыми ещё не пользовались
+    for models, what in ((services.MODELS, "voice"), (config.STT_MODELS, "hear"), (dict([*config.MINDS.items()][:1]), "think")):      # у подключённой сети видны и модели, которыми ещё не пользовались
         for k, v in models.items():
             n = nets[services.owner(k)]
-            if n["ready"] and (what == "hear" or not services.SERVICES.get(n["id"], {}).get("models") or k == services.model(n["id"])):
+            if n["ready"] and (what != "voice" or not services.SERVICES.get(n["id"], {}).get("models") or k == services.model(n["id"])):
                 n["models"][k] = {"id": k, "name": v["name"], "what": what, "requests": 0, "chars": 0, "rub": 0.0}
     rows = [dict(r) for r in store._run("SELECT * FROM spend ORDER BY at")]
-    titles = {**services.MODELS, **config.STT_MODELS}
+    titles = {**services.MODELS, **config.STT_MODELS, **config.STREAM, **config.MINDS}
     for r in rows:
         day, n = datetime.fromtimestamp(r["at"], ZONE).date(), nets[services.owner(r["model"])]
-        n["today"] += r["rub"] * (day == today)
-        n["month"] += r["rub"] * ((day.year, day.month) == (today.year, today.month))
+        n["today"] += r["rub"] * (day == date)
+        n["month"] += r["rub"] * ((day.year, day.month) == (date.year, date.month))
         n["total"] += r["rub"]
         n["saved"] += r["saved"]
         n["days"][day] += r["rub"]
         n["kinds"][r["kind"]] += r["rub"]
         m = n["models"].setdefault(r["model"], {"id": r["model"], "name": titles.get(r["model"], {}).get("name") or config.RETIRED.get(r["model"], r["model"]),
-                                                "what": "hear" if r["kind"] == "hear" else "voice", "requests": 0, "chars": 0, "rub": 0.0})
+                                                "what": r["kind"] if r["kind"] in ("hear", "think") else "voice", "requests": 0, "chars": 0, "rub": 0.0})
         m["requests"] += not r["saved"]
         m["chars"] += 0 if r["saved"] else r["chars"]
         m["rub"] += r["rub"]
-    paid = sum(n["today"] for n in nets.values())
     for n in nets.values():
         n["days"] = [n["days"][d] for d in span]
         n["models"] = [{**m, "wait": wait(m["id"]), "price": round(services.per_min(m["id"], CHARS_PER_MIN), 2) if m["id"] in services.MODELS else None,
@@ -180,7 +193,7 @@ def summary(now=None, days=14) -> dict:
     nets["tunnel"].update(balance=balance(), blocked=blocked())
     first = {"id": "gemini", "name": "Google Gemini", "ready": bool(config.key_for("gemini")), **{k: google[k] for k in ("today", "month", "total", "kinds", "days")}, "saved": 0.0, "models": []}
     return {
-        "limits": limits(), "limited": paid, "stopped": blocked(service=""), "google": google, "span": [d.isoformat() for d in span],
+        "limits": limits(), "limited": today(now), "stopped": blocked(service=""), "google": google, "span": [d.isoformat() for d in span],
         "nets": [first, *(n for n in nets.values() if n["ready"] or n["total"] or n["saved"])],
         "waiting": [name for s, name in services.NAMES.items() if not nets[s]["ready"] and not nets[s]["total"]],
         "estimated": sum(r["rub"] for r in rows if not r["exact"] and services.owner(r["model"]) == "tunnel"),
@@ -192,6 +205,9 @@ def summary(now=None, days=14) -> dict:
 def hear_price(model: str) -> str:
     """Цена распознавания для страницы: у Яндекса за фразу, у остальных за минуту речи."""
     m = config.STT_MODELS.get(model)
+    if model in config.STREAM:
+        size, rub = config.STT_MODELS["yandex-stt"]["unit"]
+        return f"{rub:.2f} ₽ за {size} секунд разговора".replace(".", ",")
     if not m:
         return ""
     n, what = (m["unit"][1], "фразу") if "unit" in m else (m["price"], "минуту речи")

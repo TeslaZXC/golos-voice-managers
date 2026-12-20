@@ -126,11 +126,11 @@ function row(v) {
   return el("div", { className: "row" + (picked ? " sel" : "") }, play, el("p", {}, el("b", { textContent: v.name }), el("span", { textContent: note }), drop), use);
 }
 const perMin = (p) => { const of = S.voices.filter((v) => v.provider === p).map((v) => v.per_min); return of.length ? "Около " + rub(Math.min(...of), 1) + " за минуту разговора" : ""; };
-// подпись над голосами сервиса: цена вместе с Gemini и чего не хватает
+// подпись над голосами сервиса: цена вместе с ответами робота и чего не хватает
 const hint = (p) => {
   const key = (S.services.find((s) => s.id === p) || {}).key;
   if (p !== "tunnel" && key && !S.keys[p]) return S.voices.some((v) => v.provider === p && v.listen === "clean") ? "Послушать можно уже сейчас, для разговора нужен ключ" : "Нужен ключ " + SHORT[p];
-  if (p === "gemini") return perMin(p) + ". Отвечают быстрее остальных";
+  if (p === "gemini") return perMin(p) + ". Озвучка уже в этой цене";
   if (p === "tunnel") return S.keys.tunnel ? `${perMin(p)}. Образец записывается один раз за ${rub(S.voices.find((v) => v.provider === p)?.sample_rub || 0)}` : "Нужен ключ AITUNNEL";
   return perMin(p);
 };

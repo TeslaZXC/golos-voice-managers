@@ -118,7 +118,7 @@ function onTalk(m) {
   if (m.type === "echo") { $("#voice-note").hidden = false; $("#voice-note").textContent = m.text; $("#voice-note").classList.remove("calm"); $("#headset").checked = false; localStorage.headset = "0"; }
   if (m.type === "metric") { seen[m.name]?.push(m.value); meters(); }
   if (m.type === "mic") state(m.ok ? "" : "Микрофон перестал передавать звук. Проверьте, не занят ли он другой программой", !m.ok);
-  if (m.type === "slow") state("Связь с Gemini пропадает, ответ задержится", true);
+  if (m.type === "slow") state("Связь с нейросетью пропадает, ответ задержится", true);
   if (m.type === "link_ok") state("");
   if (m.type === "ended") t.finish = m.reason;
   if (m.type === "error") t.fail = m.text;

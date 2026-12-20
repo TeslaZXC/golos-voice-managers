@@ -1,0 +1,50 @@
+// Выжимка из описания Yandex SpeechKit STT v3 (github.com/yandex-cloud/cloudapi, yandex/cloud/ai/stt/v3): только то, чем пользуемся.
+// Номера полей менять нельзя: по ним сервис узнаёт сообщения. Пересобрать stt_v3_pb2.py: python -m grpc_tools.protoc -Iapp --python_out=app app/stt_v3.proto
+syntax = "proto3";
+package speechkit.stt.v3;
+
+message TextNormalizationOptions {
+  enum TextNormalization { TEXT_NORMALIZATION_UNSPECIFIED = 0; TEXT_NORMALIZATION_ENABLED = 1; TEXT_NORMALIZATION_DISABLED = 2; }
+  TextNormalization text_normalization = 1;
+  bool profanity_filter = 2;
+  bool literature_text = 3;
+}
+message ExternalEouClassifier {}
+message EouClassifierOptions { oneof Classifier { ExternalEouClassifier external_classifier = 2; } }
+message RawAudio {
+  enum AudioEncoding { AUDIO_ENCODING_UNSPECIFIED = 0; LINEAR16_PCM = 1; }
+  AudioEncoding audio_encoding = 1;
+  int64 sample_rate_hertz = 2;
+  int64 audio_channel_count = 3;
+}
+message AudioFormatOptions { oneof AudioFormat { RawAudio raw_audio = 1; } }
+message LanguageRestrictionOptions {
+  enum LanguageRestrictionType { LANGUAGE_RESTRICTION_TYPE_UNSPECIFIED = 0; WHITELIST = 1; BLACKLIST = 2; }
+  LanguageRestrictionType restriction_type = 1;
+  repeated string language_code = 2;
+}
+message RecognitionModelOptions {
+  enum AudioProcessingType { AUDIO_PROCESSING_TYPE_UNSPECIFIED = 0; REAL_TIME = 1; FULL_DATA = 2; }
+  string model = 1;
+  AudioFormatOptions audio_format = 2;
+  TextNormalizationOptions text_normalization = 3;
+  LanguageRestrictionOptions language_restriction = 4;
+  AudioProcessingType audio_processing_type = 5;
+}
+message StreamingOptions {
+  RecognitionModelOptions recognition_model = 1;
+  EouClassifierOptions eou_classifier = 2;
+}
+message AudioChunk { bytes data = 1; }
+message SilenceChunk { int64 duration_ms = 1; }
+message Eou {}
+message StreamingRequest {
+  oneof Event { StreamingOptions session_options = 1; AudioChunk chunk = 2; SilenceChunk silence_chunk = 3; Eou eou = 4; }
+}
+message Alternative { string text = 2; }
+message AlternativeUpdate { repeated Alternative alternatives = 1; }
+message EouUpdate { int64 time_ms = 2; }
+message FinalRefinement { int64 final_index = 1; oneof Type { AlternativeUpdate normalized_text = 2; } }
+message StreamingResponse {
+  oneof Event { AlternativeUpdate partial = 4; AlternativeUpdate final = 5; EouUpdate eou_update = 6; FinalRefinement final_refinement = 7; }
+}

@@ -53,6 +53,7 @@ def test_empty_queue_gets_training_numbers_and_every_outcome(camp):
     two = next(r for r in goods if len(r["items"]) == 2)      # исправили цену пшеницы, ячмень не тронут
     assert [i["values"]["price"]["value"] for i in two["items"]] == [15000, 12500] and two["action"] == "complete"
     lost = next(r for r in goods if r["items"][0]["values"]["price"] is None)
+    assert [next(r for r in goods if r["items"][0]["values"]["volume"]["value"] == n)["items"][0]["values"]["condition"]["value"] for n in (400, 80)] == ["Хорошее", "Есть порча"]
     assert lost["action"] == "manager_review" and any("уточнили дважды" in i for i in lost["issues"])
     assert not any("не совпадает" in i or "нет в словах" in i for r in results for i in r["issues"])      # разговоры проходят ту же проверку
     people = httpx.get(f"{API}/contacts?m={camp}").json()

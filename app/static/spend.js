@@ -2,7 +2,7 @@
 import { $, el, api, when, fail, sec, many, table, th, dots, panel } from "./core.js";
 
 export const rub = (v, d = 2) => v.toLocaleString("ru", { minimumFractionDigits: d, maximumFractionDigits: d }) + " ₽";
-const KINDS = { live: "Разговоры", extract: "Разбор и чистовая расшифровка", call: "Голос в разговоре", greeting: "Приветствия", sample: "Образцы голосов", hear: "Распознавание речи", draft: "Настройка кампаний" };
+const KINDS = { live: "Разговоры", extract: "Разбор и чистовая расшифровка", call: "Голос в разговоре", greeting: "Приветствия", sample: "Образцы голосов", hear: "Распознавание речи", think: "Ответы робота", draft: "Настройка кампаний" };
 const num = (text) => el("td", { className: "num", textContent: text });
 const day = (iso, opts) => new Date(iso + "T12:00").toLocaleDateString("ru", opts);
 const grid = (head, rows) => table(head.map((h) => th(h.replace(/^>/, ""), h[0] === ">" ? "num" : "")), rows);
@@ -35,7 +35,7 @@ function limits(data) {
     el("button", { className: "small", textContent: "Сохранить" }));
   const note = el("p", { className: "hint", role: "status", textContent: data.stopped
     ? data.stopped + " Платные голоса сейчас не включатся, разговор пойдёт голосом Google."
-    : `Считаются голоса и распознавание, сегодня ушло ${rub(data.limited)}. Когда лимит кончится, робот договорит голосом Google, разговор не оборвётся.` });
+    : `Считаются голоса и распознавание, сегодня ушло ${rub(data.limited)}. Ответы робота лимит не расходуют. Когда лимит кончится, робот договорит голосом Google, разговор не оборвётся.` });
   f.onsubmit = async (e) => {
     e.preventDefault();
     try {
@@ -63,7 +63,7 @@ function net(n, d) {
   const g = n.id === "gemini" ? d.google : null, kinds = Object.entries(n.kinds).filter((x) => x[1] >= 0.005).sort((a, b) => b[1] - a[1]);
   const state = !n.ready ? ["Отключена", ""] : n.blocked || (d.stopped && !g) ? ["Лимит исчерпан", "err"] : ["Подключена", "ok"];
   const models = g ? [] : n.models.map((m) => el("li", {}, el("b", { textContent: m.name }), el("span", { textContent: rub(m.rub) }),
-    el("small", { textContent: [m.what === "hear" ? "распознаёт речь" : "озвучивает", m.requests ? many(m.requests, "запрос", "запроса", "запросов") : "ещё не работала", m.per || (m.price && "минута около " + rub(m.price)), m.wait !== null && "ответ через " + sec(m.wait * 1000)].filter(Boolean).join(", ") })));
+    el("small", { textContent: [{ hear: "распознаёт речь", think: "сочиняет ответы" }[m.what] || "озвучивает", m.requests ? many(m.requests, "запрос", "запроса", "запросов") : "ещё не работала", m.per || (m.price && "минута около " + rub(m.price)), m.wait !== null && "ответ через " + sec(m.wait * 1000)].filter(Boolean).join(", ") })));
   return el("article", { className: "net glass" },
     el("header", {}, el("h2", { textContent: n.name }), el("span", { className: "net-state " + state[1], textContent: state[0] })),
     el("p", { className: "sum" }, el("b", { textContent: rub(n.today) }), el("span", { textContent: "сегодня" })),
