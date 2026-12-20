@@ -299,9 +299,10 @@ def test_where_a_thought_ends(text, sec):
 
 def test_patience_knows_the_question_and_the_person():
     much = "Какие культуры есть, сколько тонн и по какой цене, с НДС или без?"
-    assert stt.patience("у нас есть овёс", much) == 1.4 and stt.patience("у нас есть овёс", "Какой год урожая?") == 1.0
-    assert stt.patience("у нас есть овёс", "", 0.9) == 1.2 and stt.patience("у нас есть овёс", "", 1.9) == 1.5      # привык молчать подолгу: ждём, но не бесконечно
-    assert stt.patience("да", much, 1.0) == 0.8 and stt.patience("Сколько платите?", much, 1.5) == 0
+    assert stt.patience("у нас есть овёс", much) == stt.patience("объём сорок", much) == 1.6 and stt.patience("у нас есть овёс", "Какой год урожая?") == 1.0
+    assert stt.patience("у нас есть овёс", "", 0.9) == 1.2 and stt.patience("у нас есть овёс", "", 1.9) == 1.7      # привык молчать подолгу: ждём, но не бесконечно
+    assert stt.patience("ну да", much, 0.5) == 0.8 and stt.patience("да", much, 1.5) == 1.3 and stt.patience("Сколько платите?", much, 1.5) == 0
+    assert stt.patience("Ну да,") == stt.patience("есть овёс,") == 1.7      # запятая: распознавание само ждёт продолжения
 
 
 def test_long_pause_does_not_bring_the_robot_in():

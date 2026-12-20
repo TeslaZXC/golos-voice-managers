@@ -1213,6 +1213,7 @@ class Call:
             await self.stop_bot()
         if self.next:
             self.swap()
+        self.redo = False      # связь сменилась, пока человек говорил: фраза и так уходит новой модели, второй раз её не повторяем
         await self.before_answer()
         past = self.recap()
         far = all(x.far for x in turn.chain if x.text)

@@ -63,6 +63,9 @@ def cost(model: str, seconds: float) -> float:
     return math.ceil(max(seconds, 0.1) / m["unit"][0]) * m["unit"][1] if "unit" in m else m["price"] * seconds / 60
 
 
+LONGEST_WAIT = 1.7      # секунд тишины: дольше уже кажется, что робот пропал
+
+
 def patience(text: str, asked="", habit=0.0) -> float:
     """Сколько секунд тишины выдержать, прежде чем отвечать. Ноль — человек точно договорил.
 
@@ -72,19 +75,19 @@ def patience(text: str, asked="", habit=0.0) -> float:
     words = len(text.split())
     if not words or ASKING.match(text) or QUESTION.search(text):
         return 0
-    if DONE.match(text):
-        return min(habit, 0.8)
+    if DONE.match(text) and not text.rstrip().endswith(","):
+        return min(habit + 0.3, 1.3) if habit else 0      # «ну да… всё верно»: ждём, только если он уже говорил с остановками
     if text.rstrip().endswith("?"):      # вопрос одной интонацией распознавание иногда придумывает
         return 0.8
-    if HANGING.search(text) and not (words > 4 and OVER.search(text)):
-        return 1.7
+    if text.rstrip().endswith(",") or HANGING.search(text) and not (words > 4 and OVER.search(text)):      # запятую в конце ставит само распознавание: дальше что-то будет
+        return LONGEST_WAIT
     if OVER.search(text):
         base = 0.8
-    elif NUMBER.search(text) and words > 1:      # «объём сорок» — может быть, «сорок пять»
-        base = 1.2
+    elif len(SEVERAL.findall(asked)) > 1:
+        base = 1.6
     else:
-        base = 1.4 if len(SEVERAL.findall(asked)) > 1 else 1.0
-    return max(base, min(habit + 0.3, 1.5) if habit else 0)
+        base = 1.2 if NUMBER.search(text) and words > 1 else 1.0      # «объём сорок» — может быть, «сорок пять»
+    return max(base, min(habit + 0.3, LONGEST_WAIT) if habit else 0)
 
 
 VAT = re.compile(r"\b(без|с|со|включая|плюс)(\s+)(?:азс|мтс|сдс|гдс|мдс|ндэс|эндэс|энд\s?эс)\b", re.I)

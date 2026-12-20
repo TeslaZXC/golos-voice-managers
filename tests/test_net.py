@@ -95,7 +95,7 @@ def test_broken_link_does_not_lose_the_phrase(wire, yandex, trouble, mark):
     assert "Разговор до этого места" in fakes.GEMINI["texts"][0]      # новое соединение знает, о чём уже говорили
     start = next(e["at"] for e in events if e["type"] == "ready")
     heard = next(e["at"] for e in events if e["type"] == "line" and "тоннах" in e["text"])
-    assert heard - start < 3.6 + 2.6      # без второго пути ждали бы, пока связь вернётся сама
+    assert heard - start < 3.6 + 3.2      # без второго пути ждали бы, пока связь вернётся сама
 
 
 def test_broken_link_when_gemini_listens_itself(wire):
